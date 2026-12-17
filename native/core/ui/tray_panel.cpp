@@ -8,6 +8,7 @@
 #include "render/ui_font.h"
 #include "shell/keyboard_hook.h"
 #include "shell/task_rules.h"
+#include "shell/tray_pin.h"
 
 #include <shellscalingapi.h>
 #include <windowsx.h>
@@ -262,7 +263,7 @@ void TrayPanel::ArmTip()
 {
     HideTip();
     const std::optional<size_t> idx = IconIndex(hover_);
-    if (!idx || *idx >= icons_.size() || private_ || icons_[*idx].appTooltip || icons_[*idx].tip.empty())
+    if (!idx || *idx >= icons_.size() || private_ || icons_[*idx].appTooltip || TrayIconDisplayName(icons_[*idx]).empty())
         return;
     tipFor_ = hover_;
     SetTimer(surface_.Hwnd(), kTipTimer, UINT(design::kControlTooltipDelay), nullptr);
@@ -285,15 +286,8 @@ void TrayPanel::ShowTip()
     const RECT win = surface_.Rect(), cellPx = CellScreenRect(i);
     const float s = surface_.Scale();
     const D2D1_RECT_F cell = CellRect(i);
-    std::wstring text;
-    for (wchar_t ch : icons_[i].tip)
-        if (ch != L'\r')
-            text.push_back(ch);
-    while (!text.empty() && (text.back() == L'\n' || text.back() == L' '))
-        text.pop_back();
-    if (text.empty())
-        return;
-    if (tip_->Visible() && text == tipText_ && EqualRect(&cellPx, &tipCell_))
+    const std::wstring text = TrayIconDisplayName(icons_[i]);
+    if (tip_ && IsWindowVisible(tip_) && text == tipText_ && EqualRect(&cellPx, &tipCell_))
         return;
     constexpr float kMaxW = 320.f, kPadX = design::kControlTooltipPadX, kPadY = design::kSpaceXs, kMinH = design::kControlTooltipHeight;
     float wDip = 120.f, hDip = kMinH;
@@ -440,7 +434,7 @@ void TrayPanel::PaintIconCell(Canvas& c, size_t i, float plateR, int iconPx, std
             frame[key] = icon.imageVersion;
         }
     } else {
-        const std::wstring title = TrayModel::Title(icon.tip);
+        const std::wstring title = TrayIconDisplayName(icon);
         kit::IconPlaceholder(c, t, ir, std::nullopt, title.empty() ? L"?" : title);
     }
     c.EndGroup(), c.EndGroup();
@@ -459,7 +453,7 @@ void TrayPanel::PaintFooter(Canvas& c, float w, float footTop, float divider)
     c.Line(m, divider, w - m, divider, t.divider);
     std::wstring label;
     if (const auto idx = IconIndex(hover_); idx && *idx < icons_.size())
-        label = private_ ? Tr(L"Tray icon") : TrayModel::Title(icons_[*idx].tip);
+        label = private_ ? Tr(L"Tray icon") : TrayIconDisplayName(icons_[*idx]);
     if (label.empty())
         label = icons_.empty() ? Tr(L"Tray") : TrFormat(L"%d icons", int(icons_.size()));
     const std::wstring sys = Tr(L"System tray");
@@ -518,7 +512,8 @@ void TrayPanel::Activate(const std::wstring& id, bool right)
     const std::optional<size_t> idx = IconIndex(id);
     if (!idx || *idx >= icons_.size())
         return;
-    ActivateIcon(pressedIcon_.value_or(icons_[*idx]), CellScreenRect(*idx), right);
+    const TrayIcon icon = pressedIcon_.value_or(icons_[*idx]);
+    ActivateIcon(icon, CellScreenRect(*idx), right);
 }
 
 void TrayPanel::ActivateIcon(const TrayIcon& selected, RECT cell, bool right)

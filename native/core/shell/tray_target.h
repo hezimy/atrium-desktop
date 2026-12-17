@@ -65,6 +65,42 @@ inline ResolvedTarget ResolveTarget(const TargetKey& request, const ShellSession
     return result;
 }
 inline bool ShouldAllowExeForegroundFallback(bool allowProgramWake) { return allowProgramWake; }
+// A read-mode icon (not hosted by Atrium, read back from Explorer's tray) cannot be
+// clicked reliably when the system taskbar is hidden: UIA often reports success
+// without the app acting. When no response was observed, focusing/raising the app's
+// existing window is a safe last resort for a left/double click. Right clicks are
+// excluded (there is no menu to raise), as are hosted icons (their callback already
+// went straight to the app) and shell icons.
+inline bool ShouldWakeOnUnconfirmedClick(bool hosted, bool right, bool exeEmpty, bool shellExe)
+{
+    return !hosted && !right && !exeEmpty && !shellExe;
+}
+// A hosted icon's callback can be accepted into the app's window queue while its UI
+// thread never acts on it (apps that ignore TaskbarCreated, or whose tray window went
+// stale after the app was closed to its icon). "sent" only means the message was
+// delivered, not that the app opened anything. When no window, menu or foreground
+// change follows, raising the app's window gives the same result as its Start-menu
+// shortcut. Shell icons are excluded so the system tray area keeps its own behaviour.
+inline bool ShouldWakeOnStalledHostClick(bool exeEmpty, bool shellExe)
+{
+    return !exeEmpty && !shellExe;
+}
+// Waking a stalled icon may raise an existing window, but forcing a *hidden* main window
+// open is only safe for plain Win32 apps closed to the tray. Packaged (MSIX) apps like
+// EarTrumpet keep a hidden window that is a live volume-mixer popup: showing it wedges the
+// UI thread and closing it exits the app. Never force those open.
+inline bool ShouldShowHiddenMainWindowOnWake(bool packageFamilyEmpty)
+{
+    return packageFamilyEmpty;
+}
+// A read-mode icon whose click was accepted but produced no visible response can be
+// recovered by launching its exe: single-instance tray apps (Everything, NectarLink)
+// treat a second launch as "show my window". Only plain exe apps qualify - packaged
+// apps launch through their AUMID and shell icons must never be re-launched.
+inline bool ShouldRelaunchOnUnconfirmedClick(bool wakeFailed, bool exeEmpty, bool shellExe, bool plainExe, bool right, bool selfExe)
+{
+    return wakeFailed && !right && !exeEmpty && !shellExe && plainExe && !selfExe;
+}
 inline bool SameGestureTarget(const TargetKey& a, const TargetKey& b)
 {
     if (!a.shell.Valid() || a.shell != b.shell || a.exe != b.exe || a.identity != b.identity)

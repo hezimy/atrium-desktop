@@ -221,6 +221,15 @@ TEST(TrayProtocolTest, IconFlash)
     }
 }
 
+TEST(TrayProtocolTest, QtTrayMessageWindowClassDetection)
+{
+    EXPECT_TRUE(atrium::tray::IsQtTrayMessageWindowClass(L"Qt683TrayIconMessageWindowClass")) << "Qt6 QSystemTrayIcon message window";
+    EXPECT_TRUE(atrium::tray::IsQtTrayMessageWindowClass(L"Qt51514WxTrayIconMessageWindowClass")) << "Qt widget wrapper tray window";
+    EXPECT_FALSE(atrium::tray::IsQtTrayMessageWindowClass(L"Qt683QWindowIcon")) << "a normal Qt window is not a tray icon window";
+    EXPECT_FALSE(atrium::tray::IsQtTrayMessageWindowClass(L"WindowsForms10.Window.0.app")) << "non-Qt tray window";
+    EXPECT_FALSE(atrium::tray::IsQtTrayMessageWindowClass(L"")) << "unknown class";
+}
+
 TEST(TrayProtocolTest, ResolveHostIconRect)
 {
     const RECT clicked{100, 200, 140, 240};

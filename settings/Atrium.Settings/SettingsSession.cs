@@ -160,7 +160,7 @@ internal sealed class SettingsSession
         foreach (var kv in draftJson) keys.Add(kv.Key);
         foreach (string key in keys)
         {
-            if (key is "pins" or "stageExcluded" or "nowPlayingApps" or "folderStacks" or "folderStackFiles") continue;
+            if (key is "pins" or "stageExcluded" or "trayOnBar" or "nowPlayingApps" or "folderStacks" or "folderStackFiles" or "controlModules") continue;
             baseJson.TryGetPropertyValue(key, out var baseVal);
             draftJson.TryGetPropertyValue(key, out var draftVal);
             bool draftChanged = !JsonNode.DeepEquals(draftVal, baseVal);

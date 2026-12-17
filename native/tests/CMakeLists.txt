@@ -85,6 +85,7 @@ add_executable(atrium_unit_tests
     touch_gestures.cpp
     widget_layout.cpp
     quick_answer.cpp
+    tray_pin.cpp
     tray_protocol.cpp
     task_split.cpp
     vpn.cpp

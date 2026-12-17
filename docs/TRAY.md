@@ -33,7 +33,7 @@
 2. 左键尝试 UIA Invoke；右键尝试 ShowContextMenu。明确失败后，经典路径发送工具栏消息；左键最后可尝试 MSAA LegacyIAccessible 的 DoDefaultAction。
 3. 经典工具栏重新核对类名、shell PID、根窗口、当前按钮矩形及转换后的客户区坐标。顺序为 MOVE、DOWN、UP；双击为 MOVE、LDOWN、LUP、LDBLCLK、LUP。只传整数坐标，无远程结构体或指针。PostMessage 只证明排队成功，不证明程序已响应。若 DOWN 已入队而后续消息失败，返回 S_FALSE、记录 queued/complete/actionQueued/error 并停止其他路径重放；不能把部分发送当成完全没发送。
 4. 每次动作前后，按完整 exe 路径核对程序的可见窗口、前台窗口及菜单状态。新窗口、新菜单，或左键引起前台窗口变化记作 `observed`。这是有限时间窗内的响应证据，不是应用协议回执；自绘无新 HWND 的菜单、不同 exe 的辅助进程、后台状态变化、较慢响应可能无法确认。
-5. `S_OK` 或 UIA 超时但没有证据记为 `accepted-unconfirmed`，不通过下一种 API 重复点击，避免切换类动作反转。其他错误若已经观察到响应，也停止重试。只有明确的 ELEMENTNOTAVAILABLE 且此前确实存在元素时，重新解析一次；不会把所有 E_FAIL 都认定为元素过期。
+5. `S_OK` 或 UIA 超时但没有证据记为 `accepted-unconfirmed`，不通过下一种 API 重复点击，避免切换类动作反转。其他错误若已经观察到响应，也停止重试。只有明确的 ELEMENTNOTAVAILABLE 且此前确实存在元素时，重新解析一次；不会把所有 E_FAIL 都认定为元素过期。例外：读取模式的图标（应用早于 Atrium 启动、不响应 TaskbarCreated，图标留在 Explorer，宿主没有它的回调）在系统任务栏隐藏时，UIA 会报成功却没有真正作用到应用；这种图标的左键/双击在 `accepted-unconfirmed` 后，聚焦或唤起该 exe 已有的窗口（与 Dock“打开”同一套 `ForegroundExisting`），让点击仍能弹出界面。宿主接管的图标、右键、系统图标不走这条兜底；判定见 `tray_target.h` 的 `ShouldWakeOnUnconfirmedClick`。
 6. 明确不可用时，左键/双击只允许恢复该 exe **已经存在且可见或最小化的普通窗口**，并检查是否成为前台。不显示隐藏主窗口，不 ShellExecute，不启动 exe。右键不以打开主窗口代替程序菜单。
 7. 明确不可用且已有窗口恢复未成功时打开系统溢出区，并提示用户直接操作。Win11 使用非本地化结构签名（已知通知图标之前唯一的 NormalButton/SystemTrayIcon，后面仍存在普通系统按钮），签名缺失/不唯一则拒绝猜测；Win10 使用 TrayNotifyWnd 下唯一 Button 的 BM_CLICK。只有溢出按钮确实非离屏、有矩形、WindowFromPoint 命中溢出窗口才报告回退打开成功。没有可靠入口时显示提示，请用户暂时关闭隐藏任务栏后操作。没有 Win+B、鼠标 SendInput、移动光标、短暂显示任务栏或打开再收起的后台准备。
 
@@ -161,6 +161,30 @@ main 上的 #49（双击）、#28 与 189bfe0（真实右键）和本分支并�
 - 右键：先 ShowContextMenu，观察窗延长到 500 ms；没有观察到菜单时，再按 #28 对同一个 UIA 元素做一次真实右键（短暂显示任务栏与溢出区、SendInput、指针未被用户移动才移回；任何用户输入取消）。真实右键产生的输入时间单独记录，菜单跟随据此接受这次合成输入。
 - `accepted-unconfirmed` 的左键同样启动焦点检查，避免隐藏溢出窗口保留焦点、吞掉下一次点击。
 - 通知文本改用 main 的本地化资源（`locales/zh-Hans.json`），删除分支自带的 `tr.h`。
+
+## 固定托盘图标到主任务栏（设置 `trayOnBar`，默认空）
+
+在设置中心“托盘”页的图标列表里勾选/取消勾选（Core 运行时通过 `tray-icons` 查询列出当前托盘图标；Core 未运行时无法列出）。托盘面板和任务栏上的右键仍是图标自己的菜单，不受固定功能影响。固定后写入 `trayOnBar`，立即生效：该图标出现在主任务栏右侧托盘入口左边，与系统托盘一样可以直接左键点击、双击、右键打开它自己的菜单，闪烁提醒照常显示；托盘面板仍列出全部图标（与原版托盘一致）。取消固定后该图标只是不再出现在任务栏。
+
+身份是稳定的应用标识：MSIX 用 `pkg:<小写包族名>`，否则用 `exe:<小写完整路径>`（`shell/tray_pin.h` 的 `TrayPinKey`）。不用 RuntimeId、PID、HWND 或提示文字——它们每次刷新、每次启动都会变。没有可信 exe、也没有包族名的图标不能固定。列表按保存顺序显示，最多 32 项；程序退出后该项暂时不占位置，重新出现时回到原顺序。同一程序有多个图标时优先显示正在闪烁的那个。程序重装或换盘后（如 NectarLink 从 D: 迁到 C:）保存的完整路径可能失效：`TrayMatchesPin` 在两边都是可信 `exe:` 身份时回退到按 exe 文件名匹配，让固定项重新绑定到当前图标（从而走宿主回调、右键打开它自己的菜单）；`pkg:` 身份始终精确匹配，不模糊。纯函数用例覆盖路径变化与跨目录同名不误配。
+
+列表里的**显示名**同样不取即时提示：提示是应用的状态文字，CopyQ 会把当前剪贴板首行当作提示，复制“Nectarlink”时该行就叫 Nectarlink，用户据此勾选会把 CopyQ 固定上去。名称改从程序的 exe 版本资源取 FileDescription、再取 ProductName、最后取 exe 文件名（`shell/tray_pin.h` 的 `TrayPinName`，由 `app_bars.cpp` 的 `ExeVersionName` 提供字段）；只有完全没有可信 exe 时才回退到提示首行，而这种图标本来也没有固定身份。纯函数用例覆盖“提示冒充其他程序”“文件描述优先”“无版本信息时回退文件名/提示”。
+
+托盘面板的悬浮标签、页脚名称和缺图占位字母也使用同一个稳定名（`TrayModel` 的 `TrayIconDisplayName`：版本资源 FileDescription/ProductName，再退 exe 文件名，系统状态图标仍用提示原文）。此前 CopyQ 的提示是剪贴板文字，悬浮标签会显示成“991660”“点击”之类的数字/词语，看起来像程序名坏了。
+
+渲染与点击复用托盘面板的成熟路径：点击交给 `TrayPanel::ActivateIcon`，因此双击判定、菜单跟随、前台恢复与系统托盘回退与面板内点击完全一致（`docs/TRAY.md` 的“点击分发”一节）。桌面刷新、托盘列表变化与设置变更都会重新匹配并更新任务栏。固定项在任务栏上**优先用程序自己的高分辨率图标**（`app_bars.cpp::PinnedTrayHiResIcon` 按 exe 取 FileDescription 图标并缓存，`bar_layout.cpp` 用它替代 16-20 px 的托盘快照）；托盘快照只在高分辨率图标取不到时用，避免放大后发虚。纯函数（身份键、显示名、顺序匹配、增删）由 `tests/tray_pin.cpp` 覆盖。
+
+固定项/托盘面板的右键菜单：宿主接管的图标若把回调当“已投递”却不出菜单（`sent` 但 UI 线程不动），先按协议重试，仍无响应再唤起已有可见窗口；窗口恢复后再把应用自己的右键回调重发一次，让自绘菜单有机会弹出。**不再回退到 Explorer 的指针右键**：图标已被 Atrium 接管，按 exe 重新匹配 Explorer 按钮会点到相邻的另一图标（EarTrumpet 点到系统音量、Atrium 点到 Realtek），打开错误的菜单。消息结果不确定（Unknown）或观察不到菜单时都不重复分发，避免把已开的菜单再点关。
+
+宿主重启后，启动前已添加的图标只会在应用再次 `NIM_MODIFY` 时被宿主认识，应用不会重发 `NIM_SETVERSION`，版本就会丢成 0。版本 4 的应用（Qt 的 `QSystemTrayIcon`，类名 `Qt*TrayIconMessageWindowClass`；WinUI/Electron 等）不认旧式回调，点击会“sent 却毫无反应”。处理：宿主把见过的版本按 exe+图标 ID 记在 `%LOCALAPPDATA%\Atrium\tray_versions.txt` 并在重启后恢复；Qt 托盘窗口在首次认识时即按版本 4 处理（`tray::IsQtTrayMessageWindowClass`）。仍未知的图标若按当前版本发送后没有响应，点击会**用版本 4 编码重发同一动作一次**，成功则记住版本（`TrayHost::Send` 的版本覆盖、`VersionOf`、`UpgradeIconVersion`）；这修复了 CopyQ/微信/NectarLink 等重启后的点击无反应与随之而来的强制显示隐藏窗口白框。
+
+宿主回调消息 `uCallbackMessage` 也会在重启后丢失：忽略 `TaskbarCreated` 的应用（如火绒、豆包）之后只发不带 `NIF_MESSAGE` 的 `NIM_MODIFY`，宿主会把回调记成 0，点击就成了没有目标的记录项并弹出“系统托盘暂时无法打开”。宿主把见过的回调连同窗口键记在 `%LOCALAPPDATA%\Atrium\tray_callbacks.txt`；收到缺少 `NIF_MESSAGE` 的迟到 `NIM_MODIFY` 时按 exe+图标 ID 补回。启动广播 `TaskbarCreated` 之后延迟一拍，按缓存恢复仍存活（`IsWindow` 且窗口进程 exe 一致）的图标：这样火绒、豆包等不响应广播的应用重启宿主后仍有正常图标和可用回调，已退出进程的旧缓存因窗口失效被跳过，不会生成幽灵图标。没有缓存且仍未知回调的宿主条目若对不上 Explorer 按钮，会从快照中省略，让 Explorer 自己的 UIA 条目（`extraExplorer`）保留，而不是留下一个点了报错的死项。
+
+宿主接管的图标在回调已投递却无响应时，**只聚焦应用已有的可见窗口，绝不强行显示隐藏主窗口**：Qt 应用（CopyQ）的隐藏主窗口被 `ShowWindow` 显示后不会被 Qt 的事件循环绘制，呈现白框或残留其他程序画面的半透明幽灵窗；MSIX 打包应用（如 EarTrumpet）的隐藏窗口其实是常驻的音量混音弹窗，强制显示会卡住 UI 线程、关闭还会让应用退出。读取模式的普通 Win32 图标仍可在唤醒时显示隐藏主窗口（`shell/tray_target.h` 的 `ShouldShowHiddenMainWindowOnWake`，由 `tests/tray_click.cpp` 覆盖）；Qt 的托盘消息窗口（类名含 `TrayIconMessageWindow` / 标题 `QTrayIconMessageWindow`）等辅助窗口永远不作为隐藏主窗口显示。
+
+读取模式的固定图标（未被托盘宿主接管，如 Everything）：Explorer UIA 常报告“已点击”却没打开界面（`accepted-unconfirmed`），且没有可聚焦的隐藏窗口。此时若唤醒失败，对普通 exe 的左键点击再启动一次该 exe（`ShouldRelaunchOnUnconfirmedClick`，由 `tests/tray_click.cpp` 覆盖）——单实例托盘应用（Everything、NectarLink）收到再次启动会显示自己的窗口。打包应用走 AUMID、系统图标、右键、**Atrium 自己的 exe** 都不走此兜底：点击 Atrium 图标本应打开设置（另一个进程的窗口），误判未响应再启动一个 Atrium 实例只会多出进程/图标。宿主接管的图标左键被接受却没有任何窗口变化、也唤不起已有窗口时（如 Everything），同样再启动一次其 exe（同样排除 Atrium 自身）。窗口隐藏/关闭也算应用已响应，不会被当成 stalled 强行唤回。
+
+多次强制结束 Atrium 会在 Explorer 的经典托盘里留下旧的“Atrium”死按钮（UIA 仍能枚举到，并按名字匹配到正在运行的 atrium.exe）。`TrayModel` 构建快照时只保留最新（本实例）的一个自身图标并记录 `hid N stale Atrium tray icon(s)`；其余幽灵图标不再出现在托盘面板。若要彻底清掉 Explorer 里的残留，重启 explorer.exe 或注销即可。
 
 ## 接管托盘图标（设置 `trayHost`，默认开启）
 

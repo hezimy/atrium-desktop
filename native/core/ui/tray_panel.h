@@ -70,6 +70,9 @@ public:
     std::function<void()> onMenuBarDragCancel;
     // A live icon dragged out of the grid, with the release point on screen; true when a menu bar accepts it.
     std::function<bool(const TrayIcon& icon, POINT screen)> onMenuBarDrop;
+    // Right-clicking an icon asks the app layer for a menu; the app layer shows
+    // "Pin to taskbar"/"Unpin" plus the icon's own menu. It can call back with
+    // `right=false` to dispatch a normal click (or a second right for the menu).
 
 private:
     friend struct TrayPanelTestAccess;
