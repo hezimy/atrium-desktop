@@ -32,6 +32,9 @@ internal sealed record CommitResult(
 }
 
 // An app Launchpad chose (CoreClient.PickAppsAsync): as a pin, its program, and what Stage Manager's list keeps for it.
+// A tray icon the core can pin to the bar (tray-icons query).
+internal sealed record TrayIconChoice(string Key, string Name, bool Pinned);
+
 internal sealed record PickedApp(string Name, string Path, string Args, string Aumid, string Exe, string StageEntry)
 {
     public PinnedApp Pin => new(Name, Path, Args, Aumid);
@@ -559,6 +562,24 @@ internal sealed partial class CoreClient : IDisposable
         var r = await RequestAsync(new JsonObject { ["op"] = "add-widget", ["kind"] = kind, ["size"] = size });
         if (r == null) return Loc.T("Atrium is not running");
         return r["op"]?.GetValue<string>() == "ok" ? null : r["message"]?.GetValue<string>() ?? "error";
+    }
+
+    // Live tray icons offered by the core for the bar's pin list. Null when the core is not running
+    // (there is no way to enumerate its tray icons from the settings process).
+    internal async Task<List<TrayIconChoice>?> TrayIconsAsync()
+    {
+        var r = await RequestAsync(new JsonObject { ["op"] = "tray-icons" });
+        if (r?["op"]?.GetValue<string>() != "ok" || r!["icons"] is not JsonArray icons) return null;
+        var list = new List<TrayIconChoice>();
+        foreach (var node in icons)
+        {
+            if (node is not JsonObject item) continue;
+            string Str(string k) => item[k] is JsonValue v && v.TryGetValue(out string? x) && x != null ? x : "";
+            string key = Str("key");
+            if (key.Length == 0) continue;
+            list.Add(new TrayIconChoice(key, Str("name"), item["pinned"] is JsonValue p && p.TryGetValue(out bool b) && b));
+        }
+        return list;
     }
 
     // Launchpad chooses apps for one of the settings' lists (pick-apps: "menubar", "stage", or "dock"); the choice

@@ -524,6 +524,7 @@ void HandleTrayIconsMessage(HWND h, WPARAM w)
     }
     if (g_app.trayPanel)
         g_app.trayPanel->Refresh();
+    RefreshPinnedTray();
     ForMenuBars([](MenuBar& bar) { bar.TrayChanged(); });
     struct FlashingKey {
         std::wstring hostKey;

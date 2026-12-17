@@ -591,6 +591,7 @@ void InitializeSubsystems(HINSTANCE instance, Settings& settings)
         if (g_app.updates)
             g_app.updates->SetAutoCheck(on);
     });
+    g_app.server->SetTrayChoices(TrayPinChoices);
     g_app.onRestartStandard = [] {
         if (!CanDeElevateToShell(CurrentPrivilegeMode()))
             return false;

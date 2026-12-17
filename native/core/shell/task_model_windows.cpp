@@ -195,6 +195,15 @@ TaskWinInfo ComputeTaskWinInfo(HWND h, DWORD pid, const wchar_t* cls)
             wi.exePath = ProcessImagePathFromSystemPid(pid);
         if (wi.aumid.empty() && !wi.exePath.empty() && wcscmp(cls, L"CabinetWClass") == 0 && Lower(PathFindFileNameW(wi.exePath.c_str())) == L"explorer.exe")
             wi.aumid = L"Microsoft.Windows.Explorer";
+        if (!wi.exePath.empty() && IsExplorerCabinetWindow(cls, PathFindFileNameW(wi.exePath.c_str()))) {
+            // Control Panel is an explorer cabinet window too, but its relaunch name/icon describe
+            // Control Panel. Taking them for the shared group turned every Explorer folder window
+            // (and its previews) into Control Panel. Keep the canonical File Explorer identity.
+            wi.aumid = L"Microsoft.Windows.Explorer";
+            wi.relaunchCommand.clear();
+            wi.relaunchIcon.clear();
+            wi.relaunchName.clear();
+        }
     }
     if (proc) {
         FILETIME c{}, e{}, k{}, u{};

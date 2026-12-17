@@ -91,6 +91,9 @@ struct Settings {
     bool showClock = true;
     bool showClockSeconds = false;    // seconds after the minutes, in the system's long time format
     bool showTray = true;
+    // Tray icons the user pinned to the bar (exe path or package family, lower case).
+    // They stay on the bar's right tray area and are hidden from the tray panel.
+    std::vector<std::wstring> trayOnBar; // max 32
     bool showStatus = true;
     bool showNotifications = true;
     bool showDesktop = false;        // the Show Desktop slot at the bar's right end

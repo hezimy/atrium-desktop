@@ -89,6 +89,7 @@ struct Bar::LayoutMetrics {
     bool showDesktop = false;
     bool showMusic = false;
     bool showStacks = false;
+    int pinnedTrayCount = 0;
     int rightCount = 0;
     int groupGap = 0;
     int sepGap = 0;
@@ -232,6 +233,7 @@ Bar::LayoutMetrics Bar::ComputeLayoutMetrics(const RelayoutTarget& target)
     m.showDesktop = showRight && st.showDesktop;
     m.showMusic = showRight && st.showNowPlaying && musicShown_;
     m.showStacks = showRight && st.showFolderStacks;
+    m.pinnedTrayCount = showRight ? int(std::min(pinnedTray_.size(), size_t(32))) : 0;
 
     // Metrics (px). Every icon sits centred on a square plate (press and drag
     // feedback); the plate has the same gap `v` to the top and bottom edge,
@@ -259,7 +261,8 @@ Bar::LayoutMetrics Bar::ComputeLayoutMetrics(const RelayoutTarget& target)
     const int statusSlots = st.statusStyle == L"icons" ? int(status_.audio) + int(status_.battery) : 0;
     // Show Desktop: a narrow slot at the bar's right end, a thin line in it, as the system taskbar's.
     m.deskW = m.showDesktop ? std::max(Px(10, s), int(std::lround(m.icon * 0.45))) : 0;
-    const int rightPlates = int(m.showStacks) + int(m.showTray) + int(m.showIme) + int(m.showStatus) + int(m.showMusic) + int(m.showNotifications);
+    const int rightPlates = int(m.showStacks) + int(m.showTray) + int(m.showIme) + int(m.showStatus) + int(m.showMusic) + int(m.showNotifications) +
+                            m.pinnedTrayCount;
     m.rightCount = rightPlates + int(m.clockW != 0) + int(m.showDesktop);
     m.groupGap = m.rightCount ? m.sepGap : 0;
 
@@ -365,7 +368,7 @@ void Bar::ResolveTaskIcon(const TaskItem& t, int iconPx, std::map<std::wstring, 
 
 // The right-hand group on the scene: each entry a plate (the status entry and Show Desktop as wide as
 // they are), its hit cell splitting the gaps; the last one reaches to the bar's very end.
-void Bar::PlaceRight(BarScene& scene, const std::array<RightEntry, 8>& right, const EntryMetrics& m, float timePx, float datePx)
+void Bar::PlaceRight(BarScene& scene, const std::vector<RightEntry>& right, const EntryMetrics& m, float timePx, float datePx)
 {
     const RightEntry* last = nullptr;
     for (const auto& e : right)
@@ -390,6 +393,9 @@ void Bar::PlaceRight(BarScene& scene, const std::array<RightEntry, 8>& right, co
         const float il = square ? float(e.left) + float(m.plate - m.icon) / 2 : float(e.left), iw = square ? float(m.icon) : float(e.width);
         it.icon = D2D1::RectF(il, m.iconTop, il + iw, m.iconTop + float(m.icon));
         it.badge = e.key == kNotifyKey ? unread_ : 0;
+        it.image = e.image;
+        it.imageId = e.imageId;
+        it.attention = e.attention;
         scene.extras.push_back(std::move(it));
     }
 }
@@ -429,14 +435,40 @@ void Bar::BuildLayoutScene(const RelayoutTarget& target, const LayoutMetrics& m)
         cursor -= m.gap;
         return left;
     };
-    std::array<RightEntry, 8> right{{{kDesktopKey, m.deskW, L"", m.showDesktop},
-                                     {kNotifyKey, m.plate, dnd_ ? L"\uE7ED" : L"\uEA8F", m.showNotifications},
-                                     {kClockKey, m.clockW, L"", m.clockW != 0},
-                                     {kMusicKey, m.plate, L"", m.showMusic},
-                                     {kStatusKey, m.statusW, L"", m.showStatus},
-                                     {kImeKey, m.plate, L"", m.showIme},
-                                     {kTrayKey, m.plate, L"\uE70E", m.showTray},
-                                     {kStacksKey, m.plate, L"", m.showStacks}}};
+    // Icons are rendered for their magnified size, so they stay sharp when they grow.
+    const int iconPx = int(std::lround(float(m.icon) * m.mag));
+    std::map<std::wstring, CachedIcon> keep;
+    std::vector<RightEntry> right{{kDesktopKey, m.deskW, L"", m.showDesktop},
+                                  {kNotifyKey, m.plate, dnd_ ? L"\uE7ED" : L"\uEA8F", m.showNotifications},
+                                  {kClockKey, m.clockW, L"", m.clockW != 0},
+                                  {kMusicKey, m.plate, L"", m.showMusic},
+                                  {kStatusKey, m.statusW, L"", m.showStatus},
+                                  {kImeKey, m.plate, L"", m.showIme},
+                                  {kTrayKey, m.plate, L"\uE70E", m.showTray}};
+    // Pinned tray icons sit to the left of the tray chevron (as Windows' own
+    // notification area does), before the file stacks. The tray snapshot is only
+    // 16-20 px and looks blurry blown up to the bar's icon size, so use the app's
+    // own high-resolution picture when available (like the Dock's app icons); the
+    // live tray snapshot stays the fallback. Cached by version so refreshes invalidate.
+    for (size_t i = 0; i < pinnedTray_.size(); ++i) {
+        const TrayIcon& icon = *pinnedTray_[i];
+        std::shared_ptr<const IconImage> picture = icon.image;
+        if (trayIconProvider && !icon.exe.empty())
+            if (IconImage hi = trayIconProvider(icon, iconPx); !hi.Empty())
+                picture = std::make_shared<const IconImage>(std::move(hi));
+        if (picture && !picture->Empty()) {
+            const std::wstring key = PinnedTrayKey(i);
+            CachedIcon c;
+            if (auto f = icons_.find(key); f != icons_.end() && f->second.version == icon.imageVersion && f->second.px == iconPx && f->second.image)
+                c = f->second;
+            else
+                c = {icon.imageVersion, iconPx, nextIconId_++, picture};
+            keep[key] = c;
+            right.push_back({key, m.plate, L"", true, 0, c.image, c.id, TrayModel::Title(icon.tip),
+                             icon.flashing || (pinnedTrayAttention && pinnedTrayAttention(icon))});
+        }
+    }
+    right.push_back({kStacksKey, m.plate, L"", m.showStacks});
     for (auto& e : right)
         e.left = rightSlot(e.width, e.shown);
     const int rightLeft = m.rightCount ? cursor + m.gap : m.insetX + m.barW - m.pad;
@@ -458,9 +490,6 @@ void Bar::BuildLayoutScene(const RelayoutTarget& target, const LayoutMetrics& m)
         hits_.push_back({key, RECT{hitL, hitTop, hitR, hitBottom}});
         ++leftIdx;
     }
-    // Icons are rendered for their magnified size, so they stay sharp when they grow.
-    const int iconPx = int(std::lround(float(m.icon) * m.mag));
-    std::map<std::wstring, CachedIcon> keep;
     for (int k = 0; k < m.shownApps; ++k) {
         const int i = order[size_t(k)];
         const TaskItem& t = items_[size_t(i)];

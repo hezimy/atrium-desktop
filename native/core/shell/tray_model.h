@@ -67,6 +67,11 @@ struct TrayIcon {
     tray::TargetKey ActionTarget() const { return explorerTarget.value_or(Target()); }
 };
 
+// What the tray panel calls an icon (hover label, footer, letter tile). The tooltip of
+// many apps is live status or content (CopyQ mirrors the clipboard, NectarLink its
+// battery); use the program's own stable name from its version resource instead.
+std::wstring TrayIconDisplayName(const TrayIcon& icon);
+
 namespace tray_detail {
 struct Found {
     winrt::com_ptr<IUnknown> element;

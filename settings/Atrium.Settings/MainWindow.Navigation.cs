@@ -138,6 +138,7 @@ public sealed partial class MainWindow
         if (_mains[index] == MainDisplays) RefreshDisplays();
         if (_mains[index] == MainSystem) EnsureAdminCard();
         if (_mains[index] == MainMenuBar) RefreshMenuBarPreview();
+        if (_mains[index] == MainTray) RefreshTrayPins();
         if (index >= 10) EnterModulePage(index);
         else LeaveModulePages();
         if (index == MaterialPage) ShowMaterialPreview();

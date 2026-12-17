@@ -23,6 +23,7 @@
 #include "render/glass_panel.h"
 #include "settings.h"
 #include "shell/task_model.h"
+#include "shell/tray_model.h"
 #include "shell/displays.h"
 #include "shell/taskbar_audio.h"
 #include "taskbar_volume_gesture.h"
@@ -79,10 +80,24 @@ inline bool AreBarItemListsVisuallyEqual(const std::vector<TaskItem>& a, const s
 
 inline constexpr wchar_t kClockKey[] = L"#clock", kStartKey[] = L"#start", kNotifyKey[] = L"#notify", kTrayKey[] = L"#tray", kImeKey[] = L"#ime",
                          kStatusKey[] = L"#status", kMoreKey[] = L"#more", kDesktopKey[] = L"#desktop", kLaunchpadKey[] = L"#launchpad",
-                         kSpotlightKey[] = L"#spotlight", kMusicKey[] = L"#music", kStacksKey[] = L"#stacks";
+                         kSpotlightKey[] = L"#spotlight", kMusicKey[] = L"#music", kStacksKey[] = L"#stacks", kPinnedTrayPrefix[] = L"#traypin:";
 
 // Bar entries and the clock start with '#'; app keys are AUMIDs or paths.
 inline bool IsEntry(const std::wstring& key) { return !key.empty() && key[0] == L'#'; }
+
+// The scene key of a user-pinned tray icon on the bar (`#traypin:<index>`).
+inline std::wstring PinnedTrayKey(size_t index) { return std::wstring(kPinnedTrayPrefix) + std::to_wstring(index); }
+inline bool IsPinnedTrayKey(const std::wstring& key, size_t* index = nullptr)
+{
+    if (!key.starts_with(kPinnedTrayPrefix))
+        return false;
+    const std::wstring digits = key.substr(std::size(kPinnedTrayPrefix) - 1);
+    if (digits.empty() || !std::ranges::all_of(digits, [](wchar_t c) { return c >= L'0' && c <= L'9'; }))
+        return false;
+    if (index)
+        *index = std::stoull(digits);
+    return true;
+}
 
 struct Gpu;
 class GlassRenderer;
@@ -104,6 +119,9 @@ public:
     // UI thread only.
     void Apply(const Settings& s);
     void SetItems(std::vector<TaskItem> items);
+    // Tray icons the user pinned to the bar (already matched to live icons, in
+    // the saved order). Recomputes the layout when that set changes.
+    void SetPinnedTray(std::vector<std::shared_ptr<const TrayIcon>> icons);
     void Relayout();
     // Topology, resolution or work-area changed. A work area alone (Windows' taskbar shown or
     // hidden) keeps the renderer: rebuilding it leaves the glass without a backdrop for a while.
@@ -179,6 +197,9 @@ public:
     static constexpr double kInsetDip = 14;
 
     std::function<IconImage(const std::wstring& key, int px)> iconProvider;
+    // High-resolution program picture for a pinned tray icon. The tray snapshot is only
+    // 16-20 px and looks blurry at the bar's icon size; the app's own icon is sharp.
+    std::function<IconImage(const TrayIcon& icon, int px)> trayIconProvider;
     std::function<void(const std::wstring& key)> onActivate;  // left click on an app
     std::function<void(const std::wstring& key)> onLaunch;    // middle click on an app
     std::function<std::vector<AppProcessIdentity>(const std::wstring&)> audioTargets;
@@ -191,6 +212,10 @@ public:
     std::function<void(POINT)> onStartMenu;         // right click on the Atrium logo
     std::function<void(RECT anchor)> onNotifyClick; // the notification bell
     std::function<void(RECT anchor)> onTrayClick;   // the tray entry (Atrium's tray panel)
+    // Tray icons the user pinned to the bar: whether one waits for attention,
+    // and a left/right click dispatched exactly as the tray panel would.
+    std::function<bool(const TrayIcon&)> pinnedTrayAttention;
+    std::function<void(const TrayIcon& icon, RECT cell, bool right)> onPinnedTrayClick;
     std::function<void()> onDesktopClick;           // the Show Desktop slot at the bar's right end
     std::function<void(RECT anchor)> onStatusClick; // the status icon (Wi-Fi, battery: the control centre)
     std::function<void()> onImeClick;               // the input method entry: Chinese/English, or the next language
@@ -322,17 +347,22 @@ private:
     void ClickEntry(const std::wstring& key);
     // The right-hand group (Relayout): each entry from the bar's end leftwards, and the metrics they share.
     struct RightEntry {
-        const wchar_t* key;
+        std::wstring key;
         int width;
         const wchar_t* glyph;
         bool shown;
         int left = 0;
+        // Set for a pinned tray icon: its live picture, cache id and name.
+        std::shared_ptr<const IconImage> image;
+        uint64_t imageId = 0;
+        std::wstring tip;
+        bool attention = false;
     };
     struct EntryMetrics {
         int plate, gap, icon, hitTop, hitBottom, barEnd;
         float plateTop, iconTop;
     };
-    void PlaceRight(BarScene& scene, const std::array<RightEntry, 8>& right, const EntryMetrics& m, float timePx, float datePx);
+    void PlaceRight(BarScene& scene, const std::vector<RightEntry>& right, const EntryMetrics& m, float timePx, float datePx);
     void BeginDrag(POINT pt);
     void UpdateDrag(POINT pt);
     void EndDrag(bool commit);
@@ -385,6 +415,7 @@ private:
     float tooltipTailX_ = 0;
     Settings settings_;
     std::vector<TaskItem> items_;
+    std::vector<std::shared_ptr<const TrayIcon>> pinnedTray_; // user-pinned tray icons, in saved order
     std::vector<TaskItem> allItems_; // unfiltered task model, shared by every display
     bool filterTasks_ = false;
     bool layoutPending_ = false; // coalesce window-move events

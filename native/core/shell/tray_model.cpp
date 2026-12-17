@@ -9,6 +9,7 @@
 #include "shell/tray_host_wire.h"
 #include "shell/tray_image.h"
 #include "shell/tray_match.h"
+#include "shell/tray_pin.h"
 #include "win32_path.h"
 
 #include <shellapi.h>
@@ -382,6 +383,11 @@ std::vector<TrayIcon> MergeSnapshotIcons(const std::vector<TrayIcon>& explorer, 
     for (size_t i = 0; i < hosted.size(); ++i) {
         const TrayIcon* displayFb = merged.hostedFallback[i] != tray::kNone ? &explorer[merged.hostedFallback[i]] : nullptr;
         const TrayIcon* targetFb = merged.hostedTarget[i] != tray::kNone ? &explorer[merged.hostedTarget[i]] : nullptr;
+        // A late-learned icon whose app never resends NIF_MESSAGE has no callback yet.
+        // Without a paired Explorer button it could never be clicked; keep Explorer's
+        // own UIA entry (in extraExplorer) visible instead of a dead duplicate.
+        if (hosted[i].callback == 0 && !targetFb && !displayFb)
+            continue;
         next.push_back(tray_detail::BuildHostedIcon(hosted[i], hostEntries[i], displayFb, targetFb, order, ink, newInk, now));
     }
     for (size_t ei : merged.extraExplorer)
@@ -390,6 +396,27 @@ std::vector<TrayIcon> MergeSnapshotIcons(const std::vector<TrayIcon>& explorer, 
 }
 
 } // namespace
+
+std::wstring TrayIconDisplayName(const TrayIcon& icon)
+{
+    if (icon.exe.empty())
+        return tray::Title(icon.tip);
+    if (tray::IsShellExplorerExe(icon.exe))
+        return tray::Title(icon.tip);
+    static std::mutex mutex;
+    static std::map<std::wstring, std::pair<std::wstring, std::wstring>> names;
+    std::pair<std::wstring, std::wstring> version;
+    {
+        std::lock_guard g(mutex);
+        if (names.size() >= 256)
+            names.clear();
+        auto [it, fresh] = names.try_emplace(FoldCase(icon.exe));
+        if (fresh)
+            it->second = {VersionString(icon.exe, L"FileDescription"), VersionString(icon.exe, L"ProductName")};
+        version = it->second;
+    }
+    return TrayPinName(version.first, version.second, icon.exe, tray::Title(icon.tip));
+}
 
 namespace tray_detail {
 namespace {
@@ -758,6 +785,35 @@ void TrayModel::RunRefreshJob(WorkerState& ws, const tray::ShellSession& session
             t.imageVersion = pic.version, t.image = pic.image, t.inked = pic.inked, t.inkedOnLight = pic.inkedOnLight;
         }
         icons.push_back(std::move(t));
+    }
+    // Force-killing a previous Atrium leaves its notification icon behind in Explorer's
+    // classic tray; those dead buttons still resolve to atrium.exe by name. Only the newest
+    // (this instance's) icon can act, so show just that one.
+    const std::wstring selfExe = FoldCase(ModulePath(nullptr));
+    if (!selfExe.empty()) {
+        size_t keep = icons.size();
+        for (size_t i = icons.size(); i-- > 0;) {
+            if (!icons[i].exe.empty() && _wcsicmp(icons[i].exe.c_str(), selfExe.c_str()) == 0) {
+                keep = i;
+                break;
+            }
+        }
+        if (keep != icons.size()) {
+            size_t hidden = 0;
+            for (size_t i = icons.size(); i-- > 0;) {
+                if (i != keep && !icons[i].exe.empty() && _wcsicmp(icons[i].exe.c_str(), selfExe.c_str()) == 0) {
+                    icons.erase(icons.begin() + std::ptrdiff_t(i));
+                    ++hidden;
+                }
+            }
+            if (hidden) {
+                static bool loggedHidden = false;
+                if (!loggedHidden) {
+                    loggedHidden = true;
+                    Log(L"tray: hid %zu stale Atrium tray icon(s)", hidden);
+                }
+            }
+        }
     }
     icons = tray_detail::InWindowsOrder(std::move(icons));
     std::erase_if(ws.pictures, [&](const auto& item) { return !livePictures.contains(item.first); });

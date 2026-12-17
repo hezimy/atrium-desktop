@@ -8,6 +8,7 @@
 #include "log.h"
 #include "settings.h"
 #include "shell/shell_taskbar.h"
+#include "shell/tray_pin.h"
 #include "render/capture.h"
 #include "render/glass_renderer.h"
 #include "render/shutdown_wait.h"
@@ -520,6 +521,27 @@ void Bar::SetItems(std::vector<TaskItem> items)
     } else {
         Relayout();
     }
+}
+
+void Bar::SetPinnedTray(std::vector<std::shared_ptr<const TrayIcon>> icons)
+{
+    // Only relayout when something a user can see changed: identity, order,
+    // picture version or an attention flash. Tray refresh runs often.
+    auto signature = [](const std::vector<std::shared_ptr<const TrayIcon>>& v) {
+        std::wstring sig;
+        for (const auto& icon : v) {
+            if (!icon)
+                continue;
+            sig += TrayPinKey(*icon) + L"|" + std::to_wstring(icon->imageVersion) + L"|" + std::to_wstring(icon->flashing) + L"\n";
+        }
+        return sig;
+    };
+    const bool changed = signature(icons) != signature(pinnedTray_);
+    pinnedTray_ = std::move(icons);
+    if (changed)
+        Relayout();
+    else
+        Publish(); // an icon's tooltip text can change without its picture
 }
 
 void Bar::SetRegion(bool extended)

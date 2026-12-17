@@ -216,6 +216,9 @@ void Bar::HandleButtonUp(UINT m, WPARAM w, POINT pt)
 void Bar::ClickEntry(const std::wstring& key)
 {
     const RECT anchor = EntryRect(key);
+    size_t index = 0;
+    if (IsPinnedTrayKey(key, &index) && index < pinnedTray_.size() && pinnedTray_[index] && onPinnedTrayClick)
+        onPinnedTrayClick(*pinnedTray_[index], anchor, false);
     if (key == kMoreKey && onOverflow)
         onOverflow(hidden_, anchor);
     for (auto [k, f] : {std::pair{kStartKey, &onStartClick}, {kNotifyKey, &onNotifyClick}, {kTrayKey, &onTrayClick}, {kStatusKey, &onStatusClick}})
@@ -275,7 +278,10 @@ void Bar::HandleRightButtonUp(HWND h, POINT pt)
     HideTooltip();
     KillTimer(h, kTooltipTimer);
     const POINT screen = EdgeFrame{edge_, window_}.ToArea(POINT{pt.x, 0});
-    if (!key.empty() && !IsEntry(key) && onItemMenu)
+    size_t pinnedIndex = 0;
+    if (IsPinnedTrayKey(key, &pinnedIndex) && pinnedIndex < pinnedTray_.size() && pinnedTray_[pinnedIndex] && onPinnedTrayClick)
+        onPinnedTrayClick(*pinnedTray_[pinnedIndex], {screen.x - 8, screen.y - 8, screen.x + 8, screen.y + 8}, true);
+    else if (!key.empty() && !IsEntry(key) && onItemMenu)
         onItemMenu(key, screen);
     else if (key == kStartKey && onStartMenu) // the logo: Windows' Start button menu (Win+X)
         onStartMenu(screen);
@@ -716,6 +722,8 @@ std::wstring Bar::TooltipText(const std::wstring& key) const
     }
     if (key == kTrayKey)
         return Tr(L"Tray");
+    if (size_t index = 0; IsPinnedTrayKey(key, &index) && index < pinnedTray_.size() && pinnedTray_[index])
+        return TrayModel::Title(pinnedTray_[index]->tip);
     if (key == kImeKey)
         return Tr(L"Input method");
     if (key == kDesktopKey)

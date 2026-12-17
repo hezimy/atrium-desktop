@@ -34,6 +34,7 @@ internal sealed partial class BarSettings
             ["showClock"] = ShowClock,
             ["showClockSeconds"] = ShowClockSeconds,
             ["showTray"] = ShowTray,
+            ["trayOnBar"] = ToStringArray(TrayOnBar),
             ["trayHost"] = TrayHost,
             ["showStart"] = ShowStart,
             ["startTray"] = StartTray,
@@ -274,6 +275,7 @@ internal sealed partial class BarSettings
         s.ShowClock = Flag("showClock", f.ShowClock);
         s.ShowClockSeconds = Flag("showClockSeconds", f.ShowClockSeconds);
         s.ShowTray = Flag("showTray", f.ShowTray);
+        s.TrayOnBar = ReadUniquePaths(o, "trayOnBar", f.TrayOnBar, trimTrailingSlashes: false, 32);
         s.TrayHost = Flag("trayHost", f.TrayHost);
         s.ShowStart = Flag("showStart", f.ShowStart);
         s.StartTray = Flag("startTray", f.StartTray);

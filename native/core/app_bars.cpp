@@ -24,10 +24,12 @@
 #include "shell/ime_status.h"
 #include "shell/messengers.h"
 #include "shell/notification_listener.h"
+#include "shell/shell_icon.h"
 #include "shell/shell_launch.h"
 #include "shell/system_chrome.h"
 #include "shell/task_model.h"
 #include "shell/tray_model.h"
+#include "shell/tray_pin.h"
 #include "shell/update_checker.h"
 #include "shell/wechat_source.h"
 #include "shell/win_key.h"
@@ -47,11 +49,120 @@
 #include "win32_path.h"
 
 #include <shellscalingapi.h>
+#include <winver.h>
 
 #include <algorithm>
+#include <map>
+#include <mutex>
 #include <optional>
+#include <utility>
 
 namespace atrium {
+
+// FileDescription/ProductName from an exe's version resource. Unlike the tooltip these
+// are the program's own, stable names: CopyQ's tip is its live clipboard text, so naming
+// a pin row from it makes a copied word ("Nectarlink") look like a different program.
+std::wstring ExeVersionName(const std::wstring& path, const wchar_t* field)
+{
+    if (path.empty())
+        return {};
+    DWORD handle = 0;
+    const DWORD size = GetFileVersionInfoSizeW(path.c_str(), &handle);
+    if (!size)
+        return {};
+    std::vector<BYTE> data(size);
+    if (!GetFileVersionInfoW(path.c_str(), 0, size, data.data()))
+        return {};
+    struct Lang {
+        WORD lang, codepage;
+    };
+    Lang* langs = nullptr;
+    UINT len = 0;
+    std::vector<Lang> candidates;
+    if (VerQueryValueW(data.data(), L"\\VarFileInfo\\Translation", reinterpret_cast<void**>(&langs), &len) && langs)
+        for (UINT i = 0; i < len / sizeof(Lang); ++i)
+            candidates.push_back(langs[i]);
+    candidates.insert(candidates.end(), {{0x0409, 0x04B0}, {0x0409, 0x04E4}});
+    for (const Lang& l : candidates) {
+        wchar_t sub[96];
+        swprintf_s(sub, L"\\StringFileInfo\\%04x%04x\\%s", l.lang, l.codepage, field);
+        wchar_t* value = nullptr;
+        UINT valueLen = 0;
+        if (VerQueryValueW(data.data(), sub, reinterpret_cast<void**>(&value), &valueLen) && value && valueLen && *value)
+            return value;
+    }
+    return {};
+}
+
+// Live tray icons for the settings page. One entry per stable identity: several
+// icons of the same app share a pin slot, so only the first is offered. Icons
+// without a trustworthy identity are omitted (they cannot be pinned).
+std::vector<TrayPinChoice> TrayPinChoices()
+{
+    std::vector<TrayPinChoice> out;
+    if (!g_app.tray)
+        return out;
+    const std::vector<std::wstring> keys = g_app.server ? g_app.server->Current().trayOnBar : std::vector<std::wstring>{};
+    std::vector<std::wstring> seen;
+    for (const TrayIcon& icon : g_app.tray->Icons()) {
+        const std::wstring key = TrayPinKey(icon);
+        if (key.empty() || std::ranges::find(seen, key) != seen.end())
+            continue;
+        seen.push_back(key);
+        const std::wstring name = TrayPinName(ExeVersionName(icon.exe, L"FileDescription"),
+                                              ExeVersionName(icon.exe, L"ProductName"), icon.exe, icon.tip);
+        out.push_back({key, name, std::ranges::find(keys, key) != keys.end()});
+    }
+    return out;
+}
+
+// The tray snapshot is a 16-20 px status bitmap: blown up to the bar's icon size it
+// looks far blurrier than the Dock's app icons. Load the program's own picture instead.
+// Cached by exe + size: the bar only calls this when its icon cache misses, and several
+// taskbars may ask for the same picture. An empty result keeps the live tray snapshot.
+IconImage PinnedTrayHiResIcon(const TrayIcon& icon, int px)
+{
+    static std::mutex cacheMutex;
+    static std::map<std::pair<std::wstring, int>, std::shared_ptr<const IconImage>> cache;
+    if (px <= 0 || icon.exe.empty() || tray::IsShellExplorerExe(icon.exe))
+        return {};
+    const auto key = std::make_pair(FoldCase(icon.exe), px);
+    {
+        std::lock_guard g(cacheMutex);
+        if (auto it = cache.find(key); it != cache.end())
+            return it->second ? *it->second : IconImage{};
+    }
+    IconImage img;
+    LoadShellImage(icon.exe, px, img);
+    if (img.Empty())
+        LoadEmbeddedExeIconSafe(icon.exe, px, img);
+    const bool found = !img.Empty();
+    auto stored = found ? std::make_shared<const IconImage>(std::move(img)) : nullptr;
+    IconImage result = stored ? *stored : IconImage{};
+    {
+        std::lock_guard g(cacheMutex);
+        if (cache.size() > 96)
+            cache.clear();
+        cache[key] = std::move(stored);
+    }
+    return result;
+}
+
+// The currently pinned tray icons (matched to live ones, in the saved order),
+// pushed to every taskbar and to the panel so it can hide them.
+void RefreshPinnedTray()
+{
+    const std::vector<std::wstring> keys = g_app.server ? g_app.server->Current().trayOnBar : std::vector<std::wstring>{};
+    if (g_app.trayPanel)
+        g_app.trayPanel->Refresh();
+    std::vector<std::shared_ptr<const TrayIcon>> live;
+    if (g_app.tray) {
+        const std::vector<TrayIcon> icons = g_app.tray->Icons();
+        for (const TrayIcon* icon : PinnedTrayIcons(icons, keys))
+            live.push_back(std::make_shared<const TrayIcon>(*icon));
+    }
+    ForBars([&](Bar& bar) { bar.SetPinnedTray(live); });
+}
 
 namespace {
 
@@ -513,6 +624,7 @@ void ApplySettings(const Settings& s)
     if (!g_app.gamePause.paused)
         g_app.displayChangedWhilePaused = false;
     ApplyEffectiveSettings(EffectiveSettingsForRuntime(g_app.userSettings, g_app.gamePause), refresh);
+    RefreshPinnedTray();
     if (step.action == GamePauseAction::ExitPause)
         FinishGamePauseResume();
 }
@@ -547,6 +659,7 @@ void ConfigureBar(Bar& bar)
         g_app.notes->PanelsChanged();
     };
     bar.iconProvider = [](const std::wstring& key, int px) { return g_app.tasks->Icon(key, px); };
+    bar.trayIconProvider = [](const TrayIcon& icon, int px) { return PinnedTrayHiResIcon(icon, px); };
     bar.onActivate = [&bar](const std::wstring& key) { g_app.tasks->Activate(key, bar.TaskMonitor()); };
     bar.onLaunch = [](const std::wstring& key) { g_app.tasks->Launch(key); };
     bar.audioTargets = [](const std::wstring& key) { return g_app.tasks->AudioTargets(key); };
@@ -562,6 +675,11 @@ void ConfigureBar(Bar& bar)
     bar.onStartMenu = ShowStartMenu;
     bar.onNotifyClick = [](RECT) { g_app.notes->ToggleCenter(); };
     bar.onTrayClick = ToggleTray;
+    bar.pinnedTrayAttention = [](const TrayIcon& icon) { return g_app.trayPanel && g_app.trayPanel->HasAttention(icon); };
+    bar.onPinnedTrayClick = [](const TrayIcon& icon, RECT cell, bool right) {
+        if (g_app.trayPanel)
+            g_app.trayPanel->ActivateIcon(icon, cell, right);
+    };
     bar.onDesktopClick = [] { SendWinShortcut('D'); }; // the system's Show Desktop: a second click brings the windows back
     bar.onStatusClick = ToggleControl;
     g_app.extras->ConfigureBar(bar);

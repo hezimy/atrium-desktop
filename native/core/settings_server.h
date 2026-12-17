@@ -21,6 +21,12 @@
 
 namespace atrium {
 
+struct TrayPinChoice {
+    std::wstring key;  // identity saved in trayOnBar; empty when the icon has none
+    std::wstring name; // tooltip's first line, or the program's file name
+    bool pinned = false;
+};
+
 std::wstring SettingsPipeName();
 
 class SettingsServer {
@@ -37,6 +43,8 @@ public:
     // A change made by the core itself (e.g. pinning from the bar's menu):
     // applied to the saved settings and to the current preview, then written.
     bool Modify(const std::function<void(Settings&)>& change);
+    // Supplies the live tray icons for the settings page's `tray-icons` query.
+    void SetTrayChoices(std::function<std::vector<TrayPinChoice>()> provider) { trayChoices_ = std::move(provider); }
     // The apps Launchpad chose for a pick-apps request (`reply`: the pick-result answer). UI thread.
     void FinishPick(uint64_t id, std::string reply);
 
@@ -58,6 +66,7 @@ private:
     std::mutex txn_, lock_;
     Settings saved_, current_;
     std::function<void(bool)> onAutoUpdateCommitted_;
+    std::function<std::vector<TrayPinChoice>()> trayChoices_;
     uint64_t revision_ = 1;
     HANDLE quit_;
     std::atomic_bool ready_ = false;

@@ -6,6 +6,7 @@
 #include "notice_actions.h"
 #include "open_settings_queue.h"
 #include "settings.h"
+#include "settings_server.h"
 #include "shell/badge_apps.h"
 #include "shell/displays.h"
 #include "shell/game_pause.h"
@@ -194,6 +195,9 @@ void OpenSystem(const std::wstring& what);
 void UpdateStatus();
 
 void ToggleTray(RECT);
+// Tray icons pinned to the bar (app_bars.cpp): refresh all bars + the panel.
+void RefreshPinnedTray();
+std::vector<TrayPinChoice> TrayPinChoices();
 void ToggleControl(RECT);
 void ToggleCalendar();
 void ToggleStart(RECT);

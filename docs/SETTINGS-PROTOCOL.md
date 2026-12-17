@@ -30,6 +30,7 @@
 | `showClock` | bool | | true | 时钟与日期 |
 | `showClockSeconds` | bool | | false | 时钟在分钟之后显示秒；时间仍取系统的时间格式（含秒的长格式，系统格式没有秒时在分钟之后补上） |
 | `showTray` | bool | | true | 系统托盘入口 |
+| `trayOnBar` | string[] | 最多 32 项 | `[]` | 固定到主任务栏右侧托盘区的托盘图标身份（`pkg:<包族名>` 或 `exe:<小写 exe 路径>`），按保存顺序显示；在设置中心“托盘”页勾选增删。固定的图标在任务栏可直接左键点击、右键打开它自己的菜单，托盘面板仍列出全部图标；程序未运行时该项不占位置。C++/C# 两侧与小写的身份键同步 |
 | `trayHost` | bool | | true | “接管托盘图标”：Atrium 用自己的 Shell_TrayWnd 窗口接收各应用的托盘图标（实时图片、回调消息），并原样转发给 Explorer；点击按系统托盘协议直接发给应用。关闭时从 Explorer 的托盘读取。切换后立即生效（见 docs/TRAY.md） |
 | `showStart` | bool | | true | 任务栏左侧的开始按钮 |
 | `startTray` | bool | | true | 开始菜单底部胶囊里的托盘按钮 |
@@ -178,6 +179,7 @@
 | `{"op":"commit","instanceId":"…","expectedRevision":1,"settings":{…}}` | `{"op":"ok","instanceId":"…","revision":2,"warning":…}`（`warning` 可省）、`{"op":"conflict","instanceId":"…","revision":2,"saved":{…},"current":{…},"message":"settings changed since last read"}` 或 `{"op":"error","message":…}` | 仅当请求中的 `instanceId` 与 `expectedRevision`（若有）均与当前服务端一致时才写盘并递增 `revision`；否则拒绝覆盖并返回 `conflict` 与最新快照（旧客户端不带这两个字段时保持兼容）。文件已保存但自启修改失败时仍返回 `ok` 与 `warning`，界面接受保存快照并显示警告 |
 | `{"op":"cancel"}` | `{"op":"ok"}` | 恢复到已保存值 |
 | `{"op":"add-widget","kind":"clock","size":"small"}` | `{"op":"ok"}` 或 `{"op":"error","message":…}` | 添加小组件并保存布局；不改变设置预览租约 |
+| `{"op":"tray-icons"}` | `{"op":"ok","icons":[{"key","name","pinned"}…]}` | 当前托盘图标（每个稳定身份一项，跳过无身份的；`name` 是提示首行或程序文件名，`pinned` 表示是否已在 `trayOnBar`）。Core 未运行时设置页无法查询，显示提示 |
 | `{"op":"pick-apps","for":"menubar"}` | `{"op":"ok","id":1}` 或 `{"op":"error","message":…}` | 在启动台里挑选应用（`for`：`menubar` 菜单栏上的应用，`stage` 台前调度不管理的应用），复用给分区添加应用的选择界面；立即返回挑选的 `id`，结果用 `pick-result` 取 |
 | `{"op":"pick-result","id":1}` | `{"op":"pending"}`、`{"op":"ok","apps":[{"name","path","args","aumid","exe","stageEntry"}…]}`、`{"op":"cancelled","apps":[]}` 或 `{"op":"error","message":"unknown pick"}` | 挑选的结果：还在挑选时为 `pending`；点“完成”后返回所选应用（原本已选的在前，其余按勾选顺序），每项含固定用的字段、程序路径 `exe`，以及台前调度排除列表使用的 `stageEntry`（程序文件名，打包应用为包名前缀）；取消、按 Esc 或关闭启动台为 `cancelled`。结果只能取一次 |
 

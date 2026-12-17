@@ -338,6 +338,23 @@ std::string SettingsServer::Handle(const std::string& request)
     if (std::optional<std::string> reply = HandlePick(op, o))
         return *reply;
 
+    if (op == L"tray-icons") {
+        json::JsonObject r;
+        r.SetNamedValue(L"op", json::JsonValue::CreateStringValue(L"ok"));
+        json::JsonArray icons;
+        if (trayChoices_) {
+            for (const TrayPinChoice& c : trayChoices_()) {
+                json::JsonObject item;
+                item.SetNamedValue(L"key", json::JsonValue::CreateStringValue(c.key));
+                item.SetNamedValue(L"name", json::JsonValue::CreateStringValue(c.name));
+                item.SetNamedValue(L"pinned", json::JsonValue::CreateBooleanValue(c.pinned));
+                icons.Append(item);
+            }
+        }
+        r.SetNamedValue(L"icons", icons);
+        return WideToUtf8(std::wstring(r.Stringify()));
+    }
+
     std::lock_guard t(txn_);
     Settings saved, current;
     uint64_t revision = 1;

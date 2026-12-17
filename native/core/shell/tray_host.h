@@ -395,7 +395,11 @@ public:
     // Sends the shell's notifications for `action` on `key` at the screen point `at`
     // (the panel's pointer). Returns NotSent when nothing could be delivered, Partial
     // when delivery failed mid-sequence, or Sent when all notifications were queued.
-    HostSendStatus Send(const std::wstring& key, tray::HostAction action, POINT at, RECT cell = {});
+    HostSendStatus Send(const std::wstring& key, tray::HostAction action, POINT at, RECT cell = {}, std::optional<UINT> forceVersion = std::nullopt);
+    // NOTIFYICON_VERSION the host last saw (or learned) for `key`, 0 when unknown/oldest.
+    UINT VersionOf(const std::wstring& key) const;
+    // Records a version learned by a successful retry, so later clicks use it directly.
+    void UpgradeIconVersion(const std::wstring& key, UINT version);
     // The pointer rests on `key` (empty: on none): the arrival, and for a version 4
     // app drawing its own tooltip, its popup request after a moment and its close.
     void Hover(const std::wstring& key, POINT at, RECT cell = {});
@@ -409,6 +413,7 @@ public:
 
 private:
     void Run();
+    void PreloadCachedIcons();
     static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l);
     static void CALLBACK ShellEvent(HWINEVENTHOOK, DWORD, HWND hwnd, LONG object, LONG, DWORD, DWORD);
     LRESULT Message(HWND h, UINT m, WPARAM w, LPARAM l);
@@ -471,6 +476,7 @@ private:
     std::atomic<HWND> window_{nullptr};
     std::atomic_bool dirty_ = false;   // changed since the last notice (posted at most every 100 ms)
     std::atomic_bool yielded_ = false;
+    bool preloadPending_ = false; // host thread: restore cached icons after the startup broadcast
     std::atomic<TrayHostYieldReason> yieldReason_{TrayHostYieldReason::None};
     std::atomic_bool stopping_ = false; // going: no longer moves itself in front
     std::thread thread_;

@@ -63,6 +63,9 @@ public:
     }
 
     std::function<void()> onSystemTray; // the fallback button
+    // Right-clicking an icon asks the app layer for a menu; the app layer shows
+    // "Pin to taskbar"/"Unpin" plus the icon's own menu. It can call back with
+    // `right=false` to dispatch a normal click (or a second right for the menu).
 
 private:
     enum class SessionMode { None, Menu, Hover };

@@ -1,6 +1,7 @@
 #include "shell/tray_host.h"
 
 #include "log.h"
+#include "settings.h"
 #include "shell/shell_icon.h"
 #include "shell/shell_taskbar.h"
 #include "shell/task_model.h"
@@ -15,6 +16,7 @@
 
 #include <algorithm>
 #include <iterator>
+#include <map>
 #include <optional>
 
 namespace atrium {
@@ -38,6 +40,207 @@ constexpr UINT_PTR kRestoreTimer = 5;
 constexpr DWORD kForwardMs = 4000;      // as long as an app waits for Explorer anyway
 constexpr uint64_t kImageBase = 1ull << 62; // apart from TrayModel's own picture versions
 constexpr wchar_t kTaskband[] = L"TaskbandHWND"; // Explorer's MSTaskSwWClass, on its Shell_TrayWnd
+
+// The notification protocol version an app chose (NIM_SETVERSION) is held by Explorer,
+// not by the app. When the host starts after the app it never sees that call: an icon
+// adding itself again on TaskbarCreated is learned with version 0, and a Qt/version-4
+// app then ignores the old-style callback. Remember the versions the host did see
+// across restarts in %LOCALAPPDATA%\Atrium\tray_versions.txt, keyed by exe + icon id.
+struct IconVersionMemory {
+    std::mutex mutex;
+    bool loaded = false;
+    std::map<std::wstring, UINT> versions;
+};
+
+IconVersionMemory& VersionMemory()
+{
+    static IconVersionMemory memory;
+    return memory;
+}
+
+std::wstring VersionCacheKey(const std::wstring& exe, UINT uid)
+{
+    return FoldCase(exe) + L"\t" + std::to_wstring(uid);
+}
+
+void LoadVersionsLocked(IconVersionMemory& memory)
+{
+    if (memory.loaded)
+        return;
+    memory.loaded = true;
+    const std::wstring text = ReadTextFile(DataDirectory() + L"\\tray_versions.txt");
+    size_t pos = 0;
+    while (pos < text.size()) {
+        size_t end = text.find(L'\n', pos);
+        if (end == std::wstring::npos)
+            end = text.size();
+        std::wstring line = text.substr(pos, end - pos);
+        if (!line.empty() && line.back() == L'\r')
+            line.pop_back();
+        pos = end + 1;
+        const size_t tab = line.find(L'\t');
+        if (tab == std::wstring::npos || tab + 1 >= line.size())
+            continue;
+        memory.versions[line.substr(tab + 1)] = static_cast<UINT>(_wtoi(line.substr(0, tab).c_str()));
+    }
+}
+
+std::optional<UINT> CachedIconVersion(const std::wstring& exe, UINT uid)
+{
+    if (exe.empty())
+        return std::nullopt;
+    auto& memory = VersionMemory();
+    const std::wstring key = VersionCacheKey(exe, uid);
+    std::lock_guard g(memory.mutex);
+    LoadVersionsLocked(memory);
+    const auto it = memory.versions.find(key);
+    return it == memory.versions.end() ? std::nullopt : std::optional<UINT>(it->second);
+}
+
+void RememberIconVersion(const std::wstring& exe, UINT uid, UINT version)
+{
+    if (exe.empty())
+        return;
+    auto& memory = VersionMemory();
+    const std::wstring key = VersionCacheKey(exe, uid);
+    std::lock_guard g(memory.mutex);
+    LoadVersionsLocked(memory);
+    if (const auto it = memory.versions.find(key); it != memory.versions.end() && it->second == version)
+        return;
+    if (memory.versions.size() >= 512)
+        memory.versions.clear();
+    memory.versions[key] = version;
+    std::wstring text;
+    for (const auto& [storedKey, storedVersion] : memory.versions)
+        text += std::to_wstring(storedVersion) + L"\t" + storedKey + L"\n";
+    if (!WriteTextFile(DataDirectory() + L"\\tray_versions.txt", text))
+        Log(L"tray host: could not save tray icon versions");
+}
+
+// The callback message belongs to the app's NOTIFYICONDATA too. Apps that ignore
+// TaskbarCreated (Huorong) only call NIM_MODIFY after the host starts, without
+// NIF_MESSAGE, so the host never sees their callback. Remember every callback it did
+// see (with the icon's window key) across restarts; a restored entry can be used
+// immediately and is validated against the live window/process before reuse.
+struct IconCallbackEntry {
+    UINT callback = 0;
+    std::wstring hostKey, exe, tip;
+    UINT uid = 0;
+};
+
+std::wstring CacheSafeTip(std::wstring tip)
+{
+    for (wchar_t& ch : tip)
+        if (ch == L'\t' || ch == L'\r' || ch == L'\n')
+            ch = L' ';
+    while (tip.size() > 160)
+        tip.resize(160);
+    return tip;
+}
+
+struct IconCallbackMemory {
+    std::mutex mutex;
+    bool loaded = false;
+    std::map<std::wstring, IconCallbackEntry> entries; // key: folded exe + uid
+};
+
+IconCallbackMemory& CallbackMemory()
+{
+    static IconCallbackMemory memory;
+    return memory;
+}
+
+void LoadCallbacksLocked(IconCallbackMemory& memory)
+{
+    if (memory.loaded)
+        return;
+    memory.loaded = true;
+    const std::wstring text = ReadTextFile(DataDirectory() + L"\\tray_callbacks.txt");
+    size_t pos = 0;
+    while (pos < text.size()) {
+        size_t end = text.find(L'\n', pos);
+        if (end == std::wstring::npos)
+            end = text.size();
+        std::wstring line = text.substr(pos, end - pos);
+        if (!line.empty() && line.back() == L'\r')
+            line.pop_back();
+        pos = end + 1;
+        std::vector<std::wstring> fields;
+        size_t from = 0;
+        for (;;) {
+            const size_t tab = line.find(L'\t', from);
+            fields.push_back(line.substr(from, tab == std::wstring::npos ? std::wstring::npos : tab - from));
+            if (tab == std::wstring::npos)
+                break;
+            from = tab + 1;
+        }
+        if (fields.size() != 3 && fields.size() != 4 && fields.size() != 5)
+            continue;
+        IconCallbackEntry entry;
+        entry.callback = static_cast<UINT>(_wcstoui64(fields[0].c_str(), nullptr, 10));
+        if (fields.size() >= 4) {
+            entry.hostKey = fields[1];
+            entry.exe = FoldCase(fields[2]);
+            entry.uid = static_cast<UINT>(_wcstoui64(fields[3].c_str(), nullptr, 10));
+            if (fields.size() == 5)
+                entry.tip = fields[4];
+        } else {
+            entry.exe = FoldCase(fields[1]);
+            entry.uid = static_cast<UINT>(_wcstoui64(fields[2].c_str(), nullptr, 10));
+        }
+        if (entry.callback != 0 && !entry.exe.empty())
+            memory.entries[VersionCacheKey(entry.exe, entry.uid)] = std::move(entry);
+    }
+}
+
+std::optional<UINT> CachedIconCallback(const std::wstring& exe, UINT uid)
+{
+    if (exe.empty())
+        return std::nullopt;
+    auto& memory = CallbackMemory();
+    const std::wstring key = VersionCacheKey(exe, uid);
+    std::lock_guard g(memory.mutex);
+    LoadCallbacksLocked(memory);
+    const auto it = memory.entries.find(key);
+    return it == memory.entries.end() ? std::nullopt : std::optional<UINT>(it->second.callback);
+}
+
+std::vector<IconCallbackEntry> CachedHostIconEntries()
+{
+    auto& memory = CallbackMemory();
+    std::lock_guard g(memory.mutex);
+    LoadCallbacksLocked(memory);
+    std::vector<IconCallbackEntry> out;
+    for (const auto& [key, entry] : memory.entries) {
+        (void)key;
+        if (!entry.hostKey.empty() && entry.callback != 0)
+            out.push_back(entry);
+    }
+    return out;
+}
+
+void RememberIconCallback(const std::wstring& hostKey, const std::wstring& exe, UINT uid, UINT callback, const std::wstring& tip)
+{
+    if (exe.empty() || callback == 0)
+        return;
+    const std::wstring safeTip = CacheSafeTip(tip);
+    auto& memory = CallbackMemory();
+    const std::wstring memoryKey = VersionCacheKey(exe, uid);
+    std::lock_guard g(memory.mutex);
+    LoadCallbacksLocked(memory);
+    if (const auto it = memory.entries.find(memoryKey); it != memory.entries.end() && it->second.callback == callback &&
+                                                         it->second.hostKey == hostKey && it->second.tip == safeTip)
+        return;
+    if (memory.entries.size() >= 512)
+        memory.entries.clear();
+    memory.entries[memoryKey] = {callback, hostKey, FoldCase(exe), safeTip, uid};
+    std::wstring text;
+    for (const auto& [key, entry] : memory.entries)
+        text += std::to_wstring(entry.callback) + L"\t" + entry.hostKey + L"\t" + entry.exe + L"\t" + std::to_wstring(entry.uid) + L"\t" +
+                entry.tip + L"\n";
+    if (!WriteTextFile(DataDirectory() + L"\\tray_callbacks.txt", text))
+        Log(L"tray host: could not save tray icon callbacks");
+}
 
 bool ShouldRunKeepTimer(ULONGLONG now, bool dirty, bool hasFlashing, TrayHostYieldReason reason, ULONGLONG broadcastAt)
 {
@@ -204,6 +407,67 @@ TrayHost::~TrayHost()
         CloseHandle(stop_);
 }
 
+void TrayHost::PreloadCachedIcons()
+{
+    std::vector<ArtworkJob> pending;
+    size_t restored = 0;
+    {
+        std::lock_guard g(mutex_);
+        for (const auto& cached : CachedHostIconEntries()) {
+            if (!cached.hostKey.starts_with(L"hwnd:") || cached.callback == 0)
+                continue;
+            const size_t colon = cached.hostKey.rfind(L':');
+            if (colon == std::wstring::npos || colon <= 5)
+                continue;
+            uint64_t hwndValue = 0;
+            for (wchar_t ch : cached.hostKey.substr(5, colon - 5)) {
+                unsigned digit = 0;
+                if (ch >= L'0' && ch <= L'9')
+                    digit = unsigned(ch - L'0');
+                else if (ch >= L'a' && ch <= L'f')
+                    digit = unsigned(ch - L'a' + 10);
+                else if (ch >= L'A' && ch <= L'F')
+                    digit = unsigned(ch - L'A' + 10);
+                else {
+                    hwndValue = 0;
+                    break;
+                }
+                hwndValue = (hwndValue << 4) | digit;
+            }
+            if (hwndValue == 0)
+                continue;
+            const HWND hwnd = reinterpret_cast<HWND>(static_cast<ULONG_PTR>(hwndValue));
+            if (!IsWindow(hwnd))
+                continue;
+            const DWORD pid = PidOf(hwnd);
+            if (!pid)
+                continue;
+            const std::wstring exe = FoldCase(ProcessImagePath(pid));
+            if (exe.empty() || exe != cached.exe)
+                continue;
+            const std::wstring key = KeyOf(hwnd, cached.uid, nullptr);
+            if (icons_.contains(key))
+                continue;
+            HostIcon icon;
+            icon.key = key, icon.hwnd = hwnd, icon.uid = cached.uid, icon.callback = cached.callback, icon.tip = cached.tip;
+            icon.exe = exe, icon.pid = pid, icon.added = ++nextAdded_;
+            if (const auto version = CachedIconVersion(exe, cached.uid); version)
+                icon.version = *version;
+            auto [it, fresh] = icons_.emplace(key, std::move(icon));
+            if (!fresh)
+                continue;
+            if (auto art = tray::ApplyFallbackCacheOrEnqueue(it->second, fallbackCache_, fallbackInFlight_, kMaxArtworkQueue, nextImage_, kImageBase))
+                pending.push_back(std::move(*art));
+            ++restored;
+            dirty_ = true;
+        }
+    }
+    for (auto& job : pending)
+        QueueArtwork(std::move(job));
+    if (restored)
+        Log(L"tray host: restored %zu cached icon(s)", restored);
+}
+
 void TrayHost::Run()
 {
     if (!stop_ || WaitForSingleObject(stop_, startDelayMs_) == WAIT_OBJECT_0) {
@@ -252,6 +516,7 @@ void TrayHost::Run()
         SetEvent(ready_);
     if (!yielded_ && !stopping_)
         Broadcast();
+    preloadPending_ = true; // after the broadcast's re-registering settles (and its deletes)
     MSG m;
     for (bool quit = false; !quit && WaitForSingleObject(stop_, 0) != WAIT_OBJECT_0;) {
         while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) {
@@ -320,6 +585,10 @@ LRESULT CALLBACK TrayHost::Proc(HWND h, UINT m, WPARAM w, LPARAM l)
 void TrayHost::OnTimer(HWND h, WPARAM w)
 {
     if (w == kKeepTimer) {
+        if (preloadPending_) {
+            preloadPending_ = false;
+            PreloadCachedIcons();
+        }
         KeepFirst();
         bool hasFlashing = false;
         {
@@ -526,12 +795,14 @@ void TrayHost::Record(DWORD message, DWORD cbData, const void* nidPtr, HWND hwnd
         if (message == NIM_SETVERSION) {
             if (it != icons_.end() && hasVersion) {
                 it->second.version = nid.uVersion, dirty_ = true;
+                RememberIconVersion(it->second.exe, it->second.uid, nid.uVersion);
                 ArmKeepTimer(window_.load(), true);
             }
             return;
         }
         if (message != NIM_ADD && message != NIM_MODIFY)
             return;
+        bool created = false;
         if (it == icons_.end()) {
             // A change of an icon the host has not seen (added before it started, the app
             // ignored TaskbarCreated) that Explorer took: the host learns it from here.
@@ -542,10 +813,30 @@ void TrayHost::Record(DWORD message, DWORD cbData, const void* nidPtr, HWND hwnd
             HostIcon icon;
             icon.key = key, icon.added = ++nextAdded_;
             it = icons_.emplace(key, std::move(icon)).first;
+            created = true;
         }
         HostIcon& icon = it->second;
         tray::ApplyHostOwnerAndResetStaleArtwork(icon, hwnd, livePid, didQuery, queriedPid, std::move(queriedExe), std::move(queriedFamily));
         UpdateRecordIconFields(icon, nid, std::move(image), nextImage_, kImageBase);
+        if (created) {
+            if (const auto stored = CachedIconVersion(icon.exe, nid.uID); stored)
+                icon.version = *stored;
+            else if (hwnd) {
+                wchar_t cls[128]{};
+                if (GetClassNameW(hwnd, cls, static_cast<int>(std::size(cls))) && tray::IsQtTrayMessageWindowClass(cls)) {
+                    icon.version = 4;
+                    RememberIconVersion(icon.exe, nid.uID, 4);
+                }
+            }
+        }
+        // Late NIM_MODIFY calls often omit NIF_MESSAGE; fill the callback remembered
+        // from a previous run instead of turning the icon into an unclickable entry.
+        if (icon.callback == 0 && !(nid.uFlags & NIF_MESSAGE) && !icon.exe.empty()) {
+            if (const auto stored = CachedIconCallback(icon.exe, nid.uID); stored && *stored != 0)
+                icon.callback = *stored;
+        }
+        if (icon.callback != 0 && !icon.exe.empty())
+            RememberIconCallback(icon.key, icon.exe, icon.uid, icon.callback, icon.tip);
         pendingArt = tray::ApplyFallbackCacheOrEnqueue(icon, fallbackCache_, fallbackInFlight_, kMaxArtworkQueue, nextImage_, kImageBase);
         if (message == NIM_ADD)
             Log(L"tray host: add '%s' (%s) -> %ld", icon.tip.substr(0, icon.tip.find(L'\n')).c_str(),
@@ -841,11 +1132,11 @@ void TrayHost::Popup(bool open)
     }
 }
 
-HostSendStatus TrayHost::Send(const std::wstring& key, tray::HostAction action, POINT at, RECT cell)
+HostSendStatus TrayHost::Send(const std::wstring& key, tray::HostAction action, POINT at, RECT cell, std::optional<UINT> forceVersion)
 {
     const bool click = action != tray::HostAction::HoverIn && action != tray::HostAction::PopupOpen && action != tray::HostAction::PopupClose;
     HWND hwnd = nullptr;
-    UINT uid = 0, callback = 0, version = 0;
+    UINT uid = 0, callback = 0, storedVersion = 0;
     bool checkPlacement = false;
     DWORD pid = 0;
     {
@@ -853,7 +1144,7 @@ HostSendStatus TrayHost::Send(const std::wstring& key, tray::HostAction action, 
         auto it = icons_.find(key);
         if (it == icons_.end())
             return HostSendStatus::NotSent;
-        hwnd = it->second.hwnd, uid = it->second.uid, callback = it->second.callback, version = it->second.version, pid = it->second.pid;
+        hwnd = it->second.hwnd, uid = it->second.uid, callback = it->second.callback, storedVersion = it->second.version, pid = it->second.pid;
         checkPlacement = (action == tray::HostAction::Left || action == tray::HostAction::Double || action == tray::HostAction::Open) &&
                          wcscmp(PathFindFileNameW(it->second.exe.c_str()), L"chatgpt.exe") == 0;
         if (click)
@@ -864,6 +1155,7 @@ HostSendStatus TrayHost::Send(const std::wstring& key, tray::HostAction action, 
     // Atrium has the foreground (its panel): the app may take it for its window or menu.
     if (click)
         AllowSetForegroundWindow(pid);
+    const UINT version = forceVersion.value_or(storedVersion);
     const std::vector<UINT> seq = tray::CallbackSequence(action, version);
     if (seq.empty())
         return HostSendStatus::NotSent;
@@ -889,6 +1181,28 @@ HostSendStatus TrayHost::Send(const std::wstring& key, tray::HostAction action, 
             status == HostSendStatus::Partial ? L"partial" :
                                                 L"refused");
     return status;
+}
+
+UINT TrayHost::VersionOf(const std::wstring& key) const
+{
+    std::lock_guard g(mutex_);
+    const auto it = icons_.find(key);
+    return it == icons_.end() ? 0 : it->second.version;
+}
+
+void TrayHost::UpgradeIconVersion(const std::wstring& key, UINT version)
+{
+    std::wstring exe;
+    UINT uid = 0;
+    {
+        std::lock_guard g(mutex_);
+        const auto it = icons_.find(key);
+        if (it == icons_.end() || version <= it->second.version)
+            return;
+        it->second.version = version, dirty_ = true;
+        exe = it->second.exe, uid = it->second.uid;
+    }
+    RememberIconVersion(exe, uid, version);
 }
 
 } // namespace atrium

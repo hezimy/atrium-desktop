@@ -252,6 +252,45 @@ TEST(TrayClickTest, PointerRightFallbackAndActionTarget)
     EXPECT_TRUE(ShouldAllowExeForegroundFallback(true)) << "Dock OpenExisting retains exe foreground wake fallback";
 }
 
+TEST(TrayClickTest, WakeOnUnconfirmedClickPolicy)
+{
+    // read-mode (not hosted), left click, real exe: the only case we raise a window for.
+    EXPECT_TRUE(ShouldWakeOnUnconfirmedClick(false, false, false, false));
+    EXPECT_FALSE(ShouldWakeOnUnconfirmedClick(true, false, false, false)) << "a hosted icon's callback already reached the app";
+    EXPECT_FALSE(ShouldWakeOnUnconfirmedClick(false, true, false, false)) << "a right click has no window to raise";
+    EXPECT_FALSE(ShouldWakeOnUnconfirmedClick(false, false, true, false)) << "an icon without an exe has no window to raise";
+    EXPECT_FALSE(ShouldWakeOnUnconfirmedClick(false, false, false, true)) << "shell icons are not woken";
+}
+
+TEST(TrayClickTest, WakeOnStalledHostClickPolicy)
+{
+    // A hosted icon's callback can be "sent" yet ignored; any real exe gets a wake.
+    EXPECT_TRUE(ShouldWakeOnStalledHostClick(false, false)) << "a stalled hosted app with an exe is woken";
+    EXPECT_FALSE(ShouldWakeOnStalledHostClick(true, false)) << "an icon without an exe has no window to raise";
+    EXPECT_FALSE(ShouldWakeOnStalledHostClick(false, true)) << "shell icons are not woken";
+}
+
+TEST(TrayClickTest, ShowHiddenMainWindowOnWakePolicy)
+{
+    // A plain Win32 app closed to the tray may have its hidden main window raised, but a
+    // packaged app's hidden window is a live popup (EarTrumpet's mixer): forcing it open
+    // wedges the UI thread and closing it exits the app.
+    EXPECT_TRUE(ShouldShowHiddenMainWindowOnWake(true)) << "a plain app's hidden main window may be shown";
+    EXPECT_FALSE(ShouldShowHiddenMainWindowOnWake(false)) << "a packaged app's hidden window must stay hidden";
+}
+
+TEST(TrayClickTest, RelaunchOnUnconfirmedClickPolicy)
+{
+    // A read-mode single-instance app whose click did nothing can be shown by relaunching.
+    EXPECT_TRUE(ShouldRelaunchOnUnconfirmedClick(true, false, false, true, false, false)) << "failed wake, plain exe, left click relaunches";
+    EXPECT_FALSE(ShouldRelaunchOnUnconfirmedClick(false, false, false, true, false, false)) << "a successful wake needs no relaunch";
+    EXPECT_FALSE(ShouldRelaunchOnUnconfirmedClick(true, true, false, true, false, false)) << "no exe to relaunch";
+    EXPECT_FALSE(ShouldRelaunchOnUnconfirmedClick(true, false, true, true, false, false)) << "never relaunch a shell icon";
+    EXPECT_FALSE(ShouldRelaunchOnUnconfirmedClick(true, false, false, false, false, false)) << "packaged apps relaunch via AUMID, not exe";
+    EXPECT_FALSE(ShouldRelaunchOnUnconfirmedClick(true, false, false, true, true, false)) << "a right click has no window to show";
+    EXPECT_FALSE(ShouldRelaunchOnUnconfirmedClick(true, false, false, true, false, true)) << "never relaunch Atrium itself for its own tray icon";
+}
+
 TEST(TrayClickTest, RecordPidAndPopupPolicies)
 {
     EXPECT_EQ(RecordPid(L"uid:14288:131158:1051"), 14288u) << "RecordPid parses numeric PID from uid identity";

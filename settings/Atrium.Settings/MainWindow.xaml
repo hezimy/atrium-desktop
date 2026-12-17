@@ -698,6 +698,43 @@
                                                   Flat="True"
                                                   Note="Apps hand their tray icons to Atrium: the pictures stay live, and clicks, double clicks and right clicks work as in the Windows tray. When off, Atrium reads the icons back from the Windows tray." />
                             </StackPanel>
+                            <StackPanel Spacing="8" Margin="0,6,0,0">
+                                <TextBlock Text="Pinned to the taskbar" Style="{StaticResource SectionStyle}" Margin="4,0,0,0" />
+                                <TextBlock Style="{StaticResource RowNoteStyle}" Margin="4,0,0,0"
+                                           Text="Show these icons directly on the right of the taskbar instead of in the tray panel. Each icon's own menu still opens from the bar." />
+                                <Border Style="{StaticResource GroupStyle}">
+                                    <Grid>
+                                        <ListView x:Name="TrayPinList" SelectionMode="None" IsItemClickEnabled="False"
+                                                  ItemContainerStyle="{StaticResource PinItemStyle}" AutomationProperties.Name="Pinned to the taskbar" Padding="0,4,0,4">
+                                            <ListView.ItemsPanel>
+                                                <ItemsPanelTemplate><StackPanel /></ItemsPanelTemplate>
+                                            </ListView.ItemsPanel>
+                                            <ListView.ItemTemplate>
+                                                <DataTemplate x:DataType="local:TrayPinVm">
+                                                    <Grid Padding="14,8,16,8" ColumnSpacing="14" MinHeight="60" Background="Transparent">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="Auto" />
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="Auto" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <Grid Width="40" Height="40" VerticalAlignment="Center">
+                                                            <FontIcon Glyph="&#xE70E;" FontSize="18"
+                                                                      Foreground="{ThemeResource InkSecondaryBrush}" />
+                                                        </Grid>
+                                                        <TextBlock Grid.Column="1" VerticalAlignment="Center" Text="{x:Bind Name}"
+                                                                   Style="{StaticResource RowTitleStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                                                        <ToggleSwitch Grid.Column="2" Style="{StaticResource SwitchStyle}" IsOn="{x:Bind Checked, Mode=TwoWay}"
+                                                                      MinWidth="0" AutomationProperties.Name="{x:Bind Name}" />
+                                                    </Grid>
+                                                </DataTemplate>
+                                            </ListView.ItemTemplate>
+                                        </ListView>
+                                        <TextBlock x:Name="TrayPinEmpty" Style="{StaticResource RowNoteStyle}" Visibility="Collapsed"
+                                                   HorizontalAlignment="Center" VerticalAlignment="Center" Margin="16,20,16,20" TextAlignment="Center"
+                                                   Text="Start Atrium to see the current tray icons." />
+                                    </Grid>
+                                </Border>
+                            </StackPanel>
                         </StackPanel>
                         <!-- The input method -->
                         <StackPanel x:Name="SideIme" Style="{StaticResource InspectorPageStyle}" Visibility="Collapsed">

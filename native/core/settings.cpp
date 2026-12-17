@@ -181,6 +181,7 @@ void ReadBarSettingsJson(const json::JsonObject& o, Settings& s)
     flag(L"showClock", s.showClock);
     flag(L"showClockSeconds", s.showClockSeconds);
     flag(L"showTray", s.showTray);
+    ReadStringArrayJson(o, L"trayOnBar", s.trayOnBar);
     flag(L"showStatus", s.showStatus);
     flag(L"showNotifications", s.showNotifications);
     flag(L"showDesktop", s.showDesktop);
@@ -440,6 +441,7 @@ void WriteBarJson(const json::JsonObject& o, const Settings& s)
     flag(L"showClock", s.showClock);
     flag(L"showClockSeconds", s.showClockSeconds);
     flag(L"showTray", s.showTray);
+    WriteStringArrayJson(o, L"trayOnBar", s.trayOnBar);
     flag(L"showStatus", s.showStatus);
     flag(L"showNotifications", s.showNotifications);
     flag(L"showDesktop", s.showDesktop);
@@ -685,6 +687,9 @@ void Settings::Clamp()
         folderStackLayout = L"fan";
     folderStackMax = std::clamp(folderStackMax, 4, 24);
     NormalizeStringList(stageExcluded);
+    NormalizeStringList(trayOnBar, 32);
+    for (auto& key : trayOnBar)
+        key = FoldCase(key);
     NormalizeStringList(nowPlayingApps, 64);
     NormalizeFolderStacks(folderStacks, 32, true);
     NormalizeFolderStacks(folderStackFiles, 32, false);

@@ -5,6 +5,7 @@
 #include "shell/keyboard_hook.h"
 #include "shell/messengers.h"
 #include "shell/shell_icon.h"
+#include "shell/shell_launch.h"
 #include "shell/shell_taskbar.h"
 #include "shell/system_chrome.h"
 #include "shell/task_model.h"
@@ -29,6 +30,12 @@ namespace atrium {
 namespace {
 
 std::atomic<DWORD> g_syntheticInput{0}; // GetLastInputInfo time of the last pointer click Atrium sent
+
+bool IsOwnAtriumExe(const std::wstring& exe)
+{
+    static const std::wstring self = ModulePath(nullptr);
+    return !exe.empty() && !self.empty() && _wcsicmp(exe.c_str(), self.c_str()) == 0;
+}
 static_assert(tray::kProviderTimeout == int32_t(UIA_E_TIMEOUT));
 
 std::vector<int> RuntimeId(IUIAutomationElement* element)
@@ -376,10 +383,15 @@ bool ResponseChanged(const ResponseState& before, const ResponseState& after, tr
     for (HWND h : after.visible)
         if (!before.visible.contains(h))
             return true;
+    // A window closing or hiding is the app acting too (tray clicks toggle visibility). Treating
+    // that as "no response" made the wake logic force the window right back open.
+    for (HWND h : before.visible)
+        if (!after.visible.contains(h))
+            return true;
     return action != tray::Action::Right && after.foreground && before.foreground != after.foreground;
 }
 
-bool ForegroundExistingForPid(const std::wstring& exe, DWORD targetPid, HANDLE stopEvent)
+bool ForegroundExistingForPid(const std::wstring& exe, DWORD targetPid, HANDLE stopEvent, bool allowHiddenWindow = true)
 {
     const auto state = CaptureResponse(exe, targetPid, tray::Action::Left, targetPid != 0);
     bool anyAppWindow = false;
@@ -400,6 +412,12 @@ bool ForegroundExistingForPid(const std::wstring& exe, DWORD targetPid, HANDLE s
     // An app closed to its tray icon has only a hidden main window: show that one (#160).
     if (anyAppWindow)
         return false;
+    // Packaged (MSIX) apps such as EarTrumpet keep a hidden window that is a live
+    // popup (its per-app volume mixer), not a dormant main window. Showing it leaves a
+    // semi-transparent panel that wedges the app's UI thread and closing it exits the
+    // app. Never force such a window open for a wake.
+    if (!allowHiddenWindow)
+        return false;
     const HWND hidden = detail::FindHiddenMainWindowForExe(exe, targetPid);
     if (!hidden)
         return false;
@@ -416,12 +434,12 @@ bool ForegroundExistingForPid(const std::wstring& exe, DWORD targetPid, HANDLE s
     return false;
 }
 
-bool ForegroundExisting(const std::wstring& exe, DWORD targetPid, HANDLE stopEvent)
+bool ForegroundExisting(const std::wstring& exe, DWORD targetPid, HANDLE stopEvent, bool allowHiddenWindow)
 {
-    if (ForegroundExistingForPid(exe, targetPid, stopEvent))
+    if (ForegroundExistingForPid(exe, targetPid, stopEvent, allowHiddenWindow))
         return true;
     if (targetPid != 0 && !IsMultiInstanceMessenger(exe))
-        return ForegroundExistingForPid(exe, 0, stopEvent);
+        return ForegroundExistingForPid(exe, 0, stopEvent, allowHiddenWindow);
     return false;
 }
 
@@ -757,25 +775,10 @@ void TrayModel::EnqueueUrgent(Job job)
     cv_.notify_all();
 }
 
-bool TrayModel::ClickHosted(const TrayIcon& icon, tray::HostAction hostAction, RECT cell, bool allowProgramWake)
+// Build the read-mode icon to use when a hosted click must fall back to Explorer: without
+// a strict binding, match by exe rather than kHostShell.
+TrayIcon ExplorerFallbackIcon(const TrayIcon& icon)
 {
-    if (icon.hostKey.empty())
-        return false;
-    if (const DWORD pid = icon.pid ? icon.pid : tray::RecordPid(icon.recordId); pid != 0)
-        AllowSetForegroundWindow(pid);
-    POINT at{};
-    GetCursorPos(&at);
-    const HostSendStatus status = SendHosted(icon.hostKey, hostAction, at, cell);
-    if (status != HostSendStatus::NotSent) {
-        if (status == HostSendStatus::Unknown)
-            Log(L"tray: hosted click outcome uncertain; skipping Explorer fallback to avoid duplicate click");
-        return true;
-    }
-    const tray::Action action = hostAction == tray::HostAction::Right              ? tray::Action::Right :
-                                hostAction == tray::HostAction::Double             ? tray::Action::Double :
-                                hostAction == tray::HostAction::DoubleContinuation ? tray::Action::DoubleContinuation :
-                                                                                     tray::Action::Left;
-    // Fall back to Explorer only on NotSent; without a strict Explorer binding, match by exe rather than kHostShell.
     const auto& fb = icon.explorerTarget;
     TrayIcon fallback{fb ? fb->tip : icon.tip, fb ? fb->exe : icon.exe};
     if (fb) {
@@ -788,7 +791,83 @@ bool TrayModel::ClickHosted(const TrayIcon& icon, tray::HostAction hostAction, R
         fallback.shell = icon.shell;
     }
     fallback.pid = icon.pid;
-    EnqueueUrgent({false, std::move(fallback), action, false, allowProgramWake});
+    return fallback;
+}
+
+bool TrayModel::ClickHosted(const TrayIcon& icon, tray::HostAction hostAction, RECT cell, bool allowProgramWake)
+{
+    if (icon.hostKey.empty())
+        return false;
+    const DWORD targetPid = icon.pid ? icon.pid : tray::RecordPid(icon.recordId);
+    if (targetPid != 0)
+        AllowSetForegroundWindow(targetPid);
+    POINT at{};
+    GetCursorPos(&at);
+    const tray::Action action = hostAction == tray::HostAction::Right              ? tray::Action::Right :
+                                hostAction == tray::HostAction::Double             ? tray::Action::Double :
+                                hostAction == tray::HostAction::DoubleContinuation ? tray::Action::DoubleContinuation :
+                                                                                     tray::Action::Left;
+    // "sent" only means the callback reached the app's window queue. Some apps accept it
+    // but never act - a stale tray window after the app was closed to its icon, or a UI
+    // thread that stopped processing callbacks. Watch for a real window/menu/foreground
+    // change and raise the app when nothing happened, the same way its shortcut does.
+    const bool wakeable = tray::ShouldWakeOnStalledHostClick(icon.exe.empty(), tray::IsShellExplorerExe(icon.exe));
+    const bool canOverrideVersion = host_ && !desktopAgent_.load();
+    const UINT hostVersion = canOverrideVersion ? host_->VersionOf(icon.hostKey) : 4;
+    const auto before = wakeable ? CaptureResponse(icon.exe, targetPid, action) : ResponseState{};
+    const HostSendStatus status = SendHosted(icon.hostKey, hostAction, at, cell);
+    if (status != HostSendStatus::NotSent) {
+        if (status == HostSendStatus::Unknown)
+            Log(L"tray: hosted click outcome uncertain; skipping Explorer fallback to avoid duplicate click");
+        // A missing menu observation must NOT trigger Explorer's pointer button: Atrium hosts
+        // the icon and the callback already went straight to the app. Clicking Explorer's
+        // re-matched button hits a different icon (EarTrumpet's system-volume neighbour, or
+        // Realtek instead of Atrium) and opens the wrong app's menu.
+        if (wakeable) {
+            bool responded = ObserveTrayResponse(icon.exe, targetPid, action, before, true, stopEvent_);
+            // An icon learned after the host started may have lost its NIM_SETVERSION:
+            // version-4 apps (Qt's QSystemTrayIcon, WinUI, Electron) ignore the old-style
+            // callback entirely. Retry the same click once in version-4 encoding; on a
+            // response remember the version for this icon and for the next runs.
+            if (!responded && status == HostSendStatus::Sent && canOverrideVersion && hostVersion < 4) {
+                const HostSendStatus retried = host_->Send(icon.hostKey, hostAction, at, cell, 4);
+                if (retried == HostSendStatus::Sent) {
+                    responded = ObserveTrayResponse(icon.exe, targetPid, action, before, true, stopEvent_);
+                    Log(L"tray: hosted click retried as version 4 observed=%d", responded ? 1 : 0);
+                    if (responded)
+                        host_->UpgradeIconVersion(icon.hostKey, 4);
+                }
+            }
+            if (!responded) {
+                // Hosted apps have a callback; if it really stalled, only raise an existing
+                // visible window. Never force a hidden main window open: Qt apps (CopyQ)
+                // never paint it, leaving a blank or translucent ghost over the desktop.
+                const bool woken = ForegroundExisting(icon.exe, targetPid, stopEvent_, false);
+                Log(L"tray: hosted click stalled action=%d foreground-existing observed=%d", int(action), woken);
+                if (woken && action == tray::Action::Right) {
+                    // Its loop is moving again; give the app's own context menu one more chance.
+                    SendHosted(icon.hostKey, tray::HostAction::Right, at, cell);
+                    Log(L"tray: hosted right-click menu retried after wake");
+                }
+                // A hosted app that ignored the callback and has no window to raise (Everything):
+                // launching its exe again shows the single-instance window, the same fallback the
+                // read-mode path uses. Never relaunch Atrium itself: it would spawn another
+                // instance (and another tray icon) for a click meant to open Settings.
+                if (!woken && action == tray::Action::Left &&
+                    tray::ShouldRelaunchOnUnconfirmedClick(true, icon.exe.empty(), tray::IsShellExplorerExe(icon.exe), icon.packageFamily.empty(), false,
+                                                           IsOwnAtriumExe(icon.exe))) {
+                    LaunchRequest req;
+                    req.target = icon.exe;
+                    req.kind = LaunchTargetKind::Executable;
+                    ShellLaunchAsync(std::move(req));
+                    Log(L"tray: hosted click stalled; relaunching %s", PathFindFileNameW(icon.exe.c_str()));
+                }
+            }
+        }
+        return true;
+    }
+    // NotSent: the host could not deliver at all, use Explorer's button directly.
+    EnqueueUrgent({false, ExplorerFallbackIcon(icon), action, false, allowProgramWake});
     return true;
 }
 
@@ -908,14 +987,39 @@ void TrayModel::RunClickJob(IUIAutomation* uia, const Job& job, const tray::Shel
     for (const auto& attempt : result.attempts)
         Log(L"tray: click evidence route=%s observed=%d", RouteName(attempt.route), attempt.observed);
     if (result.outcome == tray::Outcome::AcceptedUnconfirmed) {
-        Log(L"tray: click end result=accepted-unconfirmed elapsed=%llu ms", GetTickCount64() - findStart);
-        PostMessageW(notify_, msg_, 4, 0);
+        // Read-mode icons (the app started before Atrium and ignored TaskbarCreated) are
+        // clicked through Explorer's UIA, which can report success while the hidden taskbar
+        // swallows the action. Raise the app's window as the last resort so the click still
+        // opens the interface, as the Start-menu shortcut would.
+        bool woken = false;
+        const bool plainExe = job.icon.packageFamily.empty();
+        if (tray::ShouldWakeOnUnconfirmedClick(!job.icon.hostKey.empty(), job.action == tray::Action::Right,
+                                               job.icon.exe.empty(), tray::IsShellExplorerExe(job.icon.exe))) {
+            woken = ForegroundExisting(job.icon.exe, targetPid, stopEvent_, tray::ShouldShowHiddenMainWindowOnWake(plainExe));
+            Log(L"tray: click unconfirmed foreground-existing observed=%d", woken);
+        }
+        // An accepted UIA click on a minimized-to-tray app often opens nothing and there is
+        // no window to raise. Single-instance tray apps (Everything, NectarLink) show their
+        // window when launched again, so relaunch as the last resort.
+        bool relaunched = false;
+        if (tray::ShouldRelaunchOnUnconfirmedClick(!woken, job.icon.exe.empty(), tray::IsShellExplorerExe(job.icon.exe), plainExe,
+                                                   job.action == tray::Action::Right, IsOwnAtriumExe(job.icon.exe))) {
+            LaunchRequest req;
+            req.target = job.icon.exe;
+            req.kind = LaunchTargetKind::Executable;
+            const LaunchResult res = ShellLaunch(req);
+            relaunched = res.outcome == LaunchOutcome::Succeeded;
+            Log(L"tray: click unconfirmed relaunch observed=%d error=%lu", int(relaunched), res.error);
+        }
+        Log(L"tray: click end result=accepted-unconfirmed%s%s elapsed=%llu ms", woken ? L"/woken" : L"", relaunched ? L"/relaunched" : L"",
+            GetTickCount64() - findStart);
+        PostMessageW(notify_, msg_, woken ? 1 : 4, 0);
         return;
     }
     bool observed = result.outcome == tray::Outcome::Observed;
     if (!observed && job.action != tray::Action::Right && !job.icon.exe.empty() && !tray::IsShellExplorerExe(job.icon.exe) &&
         tray::ShouldAllowExeForegroundFallback(job.allowProgramWake))
-        observed = ForegroundExisting(job.icon.exe, targetPid, stopEvent_), Log(L"tray: click foreground-existing observed=%d", observed);
+        observed = ForegroundExisting(job.icon.exe, targetPid, stopEvent_, tray::ShouldShowHiddenMainWindowOnWake(job.icon.packageFamily.empty())), Log(L"tray: click foreground-existing observed=%d", observed);
     const bool shown = !observed && tray_detail::ShowOverflow(uia, stopEvent_);
     Log(L"tray: click end result=%s elapsed=%llu ms", observed ? L"observed" : shown ? L"system-tray" : L"needs-user", GetTickCount64() - findStart);
     PostMessageW(notify_, msg_, observed ? 1 : shown ? 2 : 3, 0);

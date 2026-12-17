@@ -16,6 +16,16 @@ namespace atrium::tray {
 // not on its icon: a mouse move would open a messenger's hover message box there).
 enum class HostAction { Left, Right, Middle, Double, DoubleContinuation, HoverIn, PopupOpen, PopupClose, Open };
 
+// Qt's QSystemTrayIcon message window (Qt 5/6 on Windows: "Qt*TrayIconMessageWindowClass",
+// including Qt's wxWidgets wrapper "Qt51514WxTrayIconMessageWindowClass"). Qt sets
+// NOTIFYICON_VERSION_4. An icon the host only met after it was added (no NIM_ADD or
+// NIM_SETVERSION seen) would otherwise be answered with version-0 callbacks, which Qt
+// ignores: the click stalls and stuck windows get force-shown as blank shells.
+inline bool IsQtTrayMessageWindowClass(std::wstring_view className)
+{
+    return className.starts_with(L"Qt") && className.find(L"TrayIconMessageWindow") != std::wstring_view::npos;
+}
+
 // The notifications, in order, the shell sends for `action` to an icon of `version`.
 // HoverIn is the pointer arriving; PopupOpen/PopupClose are the rich-tooltip
 // requests a version 4 app without NIF_SHOWTIP gets after a dwell and on leaving.

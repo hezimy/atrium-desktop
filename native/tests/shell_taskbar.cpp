@@ -150,6 +150,10 @@ TEST(ShellTaskbarTest, PendingRestoresAndHiddenWindows)
     EXPECT_TRUE(atrium::IsSystemHelperWindowClass(L"MSCTFIME UI")) << "shell_taskbar IsSystemHelperWindowClass check failed";
     EXPECT_TRUE(atrium::IsSystemHelperWindowClass(L"GDI+ Window")) << "shell_taskbar IsSystemHelperWindowClass check failed";
     EXPECT_FALSE(atrium::IsSystemHelperWindowClass(L"Notepad")) << "shell_taskbar IsSystemHelperWindowClass check failed";
+    EXPECT_TRUE(atrium::IsSystemHelperWindowClass(L"Qt683TrayIconMessageWindowClass")) << "Qt's tray message helper is not an app window";
+    EXPECT_TRUE(atrium::IsExplorerCabinetWindow(L"CabinetWClass", L"explorer.exe")) << "Explorer cabinet windows share one identity";
+    EXPECT_FALSE(atrium::IsExplorerCabinetWindow(L"CabinetWClass", L"other.exe")) << "another program's cabinet window is not Explorer";
+    EXPECT_FALSE(atrium::IsExplorerCabinetWindow(L"Notepad", L"explorer.exe")) << "a non-cabinet window is not Explorer's cabinet";
 
     EXPECT_FALSE(atrium::IsHiddenMainWindowCandidate(false, false, WS_OVERLAPPEDWINDOW, 0, false, false, L"App", L"MainWnd"))
         << "shell_taskbar IsHiddenMainWindowCandidate check failed";
@@ -165,6 +169,9 @@ TEST(ShellTaskbarTest, PendingRestoresAndHiddenWindows)
         << "shell_taskbar IsHiddenMainWindowCandidate check failed";
     EXPECT_TRUE(atrium::IsHiddenMainWindowCandidate(false, false, WS_OVERLAPPEDWINDOW, 0, true, false, L"Main Window", L"AppFrame"))
         << "shell_taskbar IsHiddenMainWindowCandidate check failed";
+    EXPECT_FALSE(atrium::IsHiddenMainWindowCandidate(false, false, WS_OVERLAPPEDWINDOW, 0, true, false, L"QTrayIconMessageWindow",
+                                                     L"Qt683TrayIconMessageWindowClass"))
+        << "Qt's tray message helper must never be shown as a hidden main window";
 
     const std::vector<atrium::HiddenWindow> hidden{
         {{0, 0, 1200, 800}, WS_OVERLAPPEDWINDOW, 0, false, false, false, true, false},

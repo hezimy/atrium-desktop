@@ -21,5 +21,8 @@ Desktop.ini
 # Local screenshots of the live desktop (debug captures)
 devshots/
 
+# Local agent working notes
+.workbuddy/
+
 # The specimen photo behind the settings previews: a copyrighted wallpaper, kept local
 assets/specimen/

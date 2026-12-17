@@ -60,6 +60,7 @@ internal sealed partial class BarSettings
     public bool ShowClock { get; set; } = true;
     public bool ShowClockSeconds { get; set; }        // seconds after the minutes (off unless chosen)
     public bool ShowTray { get; set; } = true;
+    public List<string> TrayOnBar { get; set; } = [];  // pinned tray identities shown on the bar (max 32)
     public bool TrayHost { get; set; } = true;         // Atrium receives the apps' tray icons itself
     public bool ShowStart { get; set; } = true;        // the start button at the left of the taskbar
     public bool StartTray { get; set; } = true;        // the tray's button in the start menu
@@ -255,6 +256,7 @@ internal sealed partial class BarSettings
         copy.Materials = [.. Materials];
         copy.Pins = Pins == null ? null : [.. Pins];
         copy.StageExcluded = [.. StageExcluded];
+        copy.TrayOnBar = [.. TrayOnBar];
         copy.NowPlayingApps = [.. NowPlayingApps];
         copy.FolderStacks = [.. FolderStacks];
         copy.FolderStackFiles = [.. FolderStackFiles];
@@ -276,7 +278,7 @@ internal sealed partial class BarSettings
         HoverRise == o.HoverRise && RiseNear == o.RiseNear && MagnifyNear == o.MagnifyNear && NearEnter == o.NearEnter &&
         NearLeave == o.NearLeave && AutoWidth == o.AutoWidth && ShowClock == o.ShowClock &&
         ShowClockSeconds == o.ShowClockSeconds &&
-        ShowTray == o.ShowTray && TrayHost == o.TrayHost && ShowStart == o.ShowStart && StartTray == o.StartTray &&
+        ShowTray == o.ShowTray && TrayOnBar.SequenceEqual(o.TrayOnBar, StringComparer.OrdinalIgnoreCase) && TrayHost == o.TrayHost && ShowStart == o.ShowStart && StartTray == o.StartTray &&
         StartStatus == o.StartStatus && StartCentered == o.StartCentered && StartWithBar == o.StartWithBar &&
         StartHideLabels == o.StartHideLabels && StartSize == o.StartSize && StartIcon == o.StartIcon &&
         ShowStatus == o.ShowStatus && ShowNotifications == o.ShowNotifications && ShowDesktop == o.ShowDesktop &&

@@ -95,7 +95,22 @@ inline HWND SelectActivationTarget(HWND owner, bool ownerEnabled, ActivationCand
     return owner;
 }
 
-inline bool IsSystemHelperWindowClass(std::wstring_view className) { return className == L"IME" || className == L"MSCTFIME UI" || className == L"GDI+ Window"; }
+inline bool IsSystemHelperWindowClass(std::wstring_view className)
+{
+    // Qt's QSystemTrayIcon keeps a hidden message window (class e.g. Qt683TrayIconMessageWindowClass)
+    // that is not a main window: showing it opens a blank window instead of the app's UI.
+    return className == L"IME" || className == L"MSCTFIME UI" || className == L"GDI+ Window" ||
+           className.find(L"TrayIconMessageWindow") != std::wstring_view::npos;
+}
+
+// Explorer's cabinet windows (folder windows and Control Panel) all belong to one shell group.
+// A Control Panel window's relaunch properties (name "Control Panel", icon imageres.dll,-27)
+// describe Control Panel rather than File Explorer; using them for the group makes every
+// Explorer folder window look like Control Panel. Only the canonical shell identity may apply.
+inline bool IsExplorerCabinetWindow(std::wstring_view className, std::wstring_view exeFileName)
+{
+    return className == L"CabinetWClass" && _wcsicmp(std::wstring(exeFileName).c_str(), L"explorer.exe") == 0;
+}
 
 inline bool HasAppFrameStyle(DWORD style, DWORD exStyle)
 {
@@ -131,6 +146,8 @@ inline bool IsVisibleAppWindowCandidate(DWORD style, DWORD exStyle, bool owned, 
 inline bool IsHiddenMainWindowCandidate(bool visible, bool owned, DWORD style, DWORD exStyle, bool enabled, bool cloaked, std::wstring_view title,
                                         std::wstring_view className)
 {
+    if (_wcsicmp(std::wstring(title).c_str(), L"QTrayIconMessageWindow") == 0)
+        return false; // Qt's tray message helper, never the app's UI
     return !visible && !owned && HasHiddenMainWindowStyles(style, exStyle) && enabled && !cloaked && !title.empty() && !IsSystemHelperWindowClass(className);
 }
 
