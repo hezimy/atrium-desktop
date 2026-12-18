@@ -97,9 +97,14 @@ inline bool ShouldShowHiddenMainWindowOnWake(bool packageFamilyEmpty)
 // recovered by launching its exe: single-instance tray apps (Everything, NectarLink)
 // treat a second launch as "show my window". Only plain exe apps qualify - packaged
 // apps launch through their AUMID and shell icons must never be re-launched.
-inline bool ShouldRelaunchOnUnconfirmedClick(bool wakeFailed, bool exeEmpty, bool shellExe, bool plainExe, bool right, bool selfExe)
+// `consoleExe` is a PE console-subsystem (CUI) program. Relaunching one cannot show a
+// window: it creates a fresh process, a fresh console window and, for tray tools that
+// live only in the notification area, a duplicate icon. Single-instance GUI apps
+// (Everything, NectarLink) are the only ones a second launch can bring back.
+inline bool ShouldRelaunchOnUnconfirmedClick(bool wakeFailed, bool exeEmpty, bool shellExe, bool plainExe, bool right, bool selfExe,
+                                             bool consoleExe = false)
 {
-    return wakeFailed && !right && !exeEmpty && !shellExe && plainExe && !selfExe;
+    return wakeFailed && !right && !exeEmpty && !shellExe && plainExe && !selfExe && !consoleExe;
 }
 inline bool SameGestureTarget(const TargetKey& a, const TargetKey& b)
 {
