@@ -504,6 +504,22 @@ void HandleTrayIconsMessage(HWND h, WPARAM w)
             g_app.trayPanel->Close();
         return;
     }
+    if (w == 10) {
+        // The "System tray" button: reveal the real Windows taskbar for a while so the
+        // user can open its native hidden-icons panel themselves. Synthesizing the chevron
+        // click instead is unreliable on Windows 11 with the taskbar hidden (the overflow
+        // window lands at 0,0 and UIA hit-testing stalls the UI thread). The reveal lease
+        // is owned and released here on the UI thread; repeated clicks extend it.
+        if (g_app.trayPanel)
+            g_app.trayPanel->Close();
+        if (!g_app.systemTrayRevealHeld && SystemChrome::RevealForClick())
+            g_app.systemTrayRevealHeld = true;
+        if (g_app.systemTrayRevealHeld) {
+            SetTimer(h, kTrayRevealTimer, kTrayRevealMs, nullptr);
+            Log(L"core: system tray button revealed the real taskbar for %u ms", kTrayRevealMs);
+        }
+        return;
+    }
     if (w == 2 || w == 3) {
         KillTimer(h, kTrayFocusTimer);
         if (g_app.trayPanel)
@@ -686,6 +702,15 @@ bool HandleHostTimer(HWND h, WPARAM w)
         if (g_app.trayPanel && g_app.trayPanel->MenuSessionActive())
             return SetTimer(h, kTrayFocusTimer, 150, nullptr), true;
         return KillTimer(h, kTrayFocusTimer), RestoreHiddenOverflowFocus(g_app.trayPanel ? g_app.trayPanel->Previous() : nullptr), true;
+    }
+    if (w == kTrayRevealTimer) {
+        KillTimer(h, kTrayRevealTimer);
+        if (g_app.systemTrayRevealHeld) {
+            SystemChrome::ConcealAfterClick();
+            g_app.systemTrayRevealHeld = false;
+            Log(L"core: system tray reveal finished, taskbar hidden again");
+        }
+        return true;
     }
     return false;
 }

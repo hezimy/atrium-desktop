@@ -609,6 +609,37 @@ Result Match(const std::vector<Button>& buttons, const std::vector<Record>& reco
     AttachRemaining(buttons, records, live, used, out);
     return out;
 }
+std::vector<Program> CachedTipPrograms(const std::vector<Button>& buttons, const Result& initial,
+                                       const std::vector<std::pair<std::wstring, std::wstring>>& cached,
+                                       bool (*exeExists)(const std::wstring&))
+{
+    std::vector<Program> out;
+    for (size_t b = 0; b < buttons.size() && b < initial.items.size(); ++b) {
+        if (initial.items[b].record != kNone || initial.items[b].program != kNone || buttons[b].tip.empty())
+            continue;
+        // One exact tooltip -> one exe. A dynamic tooltip (battery, clipboard) never
+        // matches its cached earlier value, so only stable tips such as "Open Doubao"
+        // take part; an ambiguous tip with several exes must not guess.
+        const std::wstring* found = nullptr;
+        for (const auto& [tip, exe] : cached) {
+            if (tip != buttons[b].tip || exe.empty() || !exeExists(exe))
+                continue;
+            if (found && *found != exe) {
+                found = nullptr;
+                break;
+            }
+            found = &exe;
+        }
+        if (!found)
+            continue;
+        Program p;
+        p.exe = *found;
+        p.names = {buttons[b].tip};
+        p.firstTitle = 0;
+        out.push_back(std::move(p));
+    }
+    return out;
+}
 MergedTrayView MergeHostedIcons(const std::vector<HostedEntry>& hosted, const std::vector<ExplorerEntry>& explorer)
 {
     MergedTrayView view;

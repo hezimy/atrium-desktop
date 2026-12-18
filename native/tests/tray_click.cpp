@@ -289,6 +289,8 @@ TEST(TrayClickTest, RelaunchOnUnconfirmedClickPolicy)
     EXPECT_FALSE(ShouldRelaunchOnUnconfirmedClick(true, false, false, false, false, false)) << "packaged apps relaunch via AUMID, not exe";
     EXPECT_FALSE(ShouldRelaunchOnUnconfirmedClick(true, false, false, true, true, false)) << "a right click has no window to show";
     EXPECT_FALSE(ShouldRelaunchOnUnconfirmedClick(true, false, false, true, false, true)) << "never relaunch Atrium itself for its own tray icon";
+    EXPECT_FALSE(ShouldRelaunchOnUnconfirmedClick(true, false, false, true, false, false, true))
+        << "a console-subsystem tray tool would spawn a new process, console window and duplicate icon";
 }
 
 TEST(TrayClickTest, RecordPidAndPopupPolicies)

@@ -37,6 +37,7 @@
 #include <string>
 #include <thread>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace atrium {
@@ -53,6 +54,12 @@ inline const wchar_t* YieldReasonName(TrayHostYieldReason reason)
 }
 // Every Shell_TrayWnd in z-order with its program, logged when that changes (#146).
 void LogShellTrayWindows();
+
+// (tooltip, exe) pairs remembered while hosting. Explorer rebuilds NotifyIconSettings on
+// a shell restart, so a read-mode icon that only lives in Explorer loses its record; its
+// cached tooltip still identifies the exe, letting the matcher recover artwork and a
+// stable display name instead of showing the tooltip's first character.
+std::vector<std::pair<std::wstring, std::wstring>> CachedTipExePairs();
 
 inline bool ShouldYieldToStartAllBack(bool hasModule, bool disabledForCurrentUser) { return hasModule && !disabledForCurrentUser; }
 

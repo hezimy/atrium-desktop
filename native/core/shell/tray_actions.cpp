@@ -855,7 +855,7 @@ bool TrayModel::ClickHosted(const TrayIcon& icon, tray::HostAction hostAction, R
                 // instance (and another tray icon) for a click meant to open Settings.
                 if (!woken && action == tray::Action::Left &&
                     tray::ShouldRelaunchOnUnconfirmedClick(true, icon.exe.empty(), tray::IsShellExplorerExe(icon.exe), icon.packageFamily.empty(), false,
-                                                           IsOwnAtriumExe(icon.exe))) {
+                                                           IsOwnAtriumExe(icon.exe), IsConsoleSubsystemExe(icon.exe))) {
                     LaunchRequest req;
                     req.target = icon.exe;
                     req.kind = LaunchTargetKind::Executable;
@@ -1003,7 +1003,8 @@ void TrayModel::RunClickJob(IUIAutomation* uia, const Job& job, const tray::Shel
         // window when launched again, so relaunch as the last resort.
         bool relaunched = false;
         if (tray::ShouldRelaunchOnUnconfirmedClick(!woken, job.icon.exe.empty(), tray::IsShellExplorerExe(job.icon.exe), plainExe,
-                                                   job.action == tray::Action::Right, IsOwnAtriumExe(job.icon.exe))) {
+                                                   job.action == tray::Action::Right, IsOwnAtriumExe(job.icon.exe),
+                                                   IsConsoleSubsystemExe(job.icon.exe))) {
             LaunchRequest req;
             req.target = job.icon.exe;
             req.kind = LaunchTargetKind::Executable;

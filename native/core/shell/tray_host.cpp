@@ -361,6 +361,15 @@ void UpdateRecordIconFields(HostIcon& icon, const NotifyIconData32& nid, std::sh
 
 } // namespace
 
+std::vector<std::pair<std::wstring, std::wstring>> CachedTipExePairs()
+{
+    std::vector<std::pair<std::wstring, std::wstring>> out;
+    for (const auto& entry : CachedHostIconEntries())
+        if (!entry.tip.empty() && !entry.exe.empty())
+            out.emplace_back(entry.tip, entry.exe);
+    return out;
+}
+
 TrayHost::TrayHost(HWND notify, UINT msg, DWORD readyWaitMs, DWORD startDelayMs, std::function<void()> onYieldChange, std::function<void()> onIconsChange)
     : notify_(notify),
       msg_(msg),

@@ -88,8 +88,12 @@ int TrayPanel::Cols() const
 {
     if (columns_)
         return columns_;
-    const int n = int(icons_.size()), rows = std::max(1, (n + 5) / 6);
-    return std::clamp((n + rows - 1) / rows, 4, 6);
+    // Derive columns from a coarse bucket, not from a square-ish fit: the icon count
+    // changes by one as tray apps come and go, and a formula such as ceil(n / rows)
+    // flips 24 icons to 6 columns but 25 to 5, reflowing the whole panel each time.
+    // ceil(n / 4) clamped to [4,6] keeps neighbouring counts on the same column count.
+    const int n = int(icons_.size());
+    return std::clamp((n + 3) / 4, 4, 6);
 }
 
 D2D1_SIZE_F TrayPanel::Size() const

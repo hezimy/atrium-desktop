@@ -511,6 +511,13 @@ std::vector<int> MatchButtons(std::vector<Found>& buttons, std::vector<Record>& 
     std::vector<tray::Program> ps;
     const auto initial = tray::Match(bs, rs);
     AppendUnmatchedButtonPrograms(rs, initial, running, labels, version, ps);
+    // A shell restart rebuilds NotifyIconSettings, so an icon that lives only in the
+    // tray (no visible window) loses both its record and its running-program match.
+    // Recover it from the tooltip Atrium remembered while hosting, so it gets the
+    // exe's real artwork and name instead of the tooltip's first character.
+    const auto exeExists = [](const std::wstring& path) { return GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES; };
+    for (tray::Program& p : tray::CachedTipPrograms(bs, initial, CachedTipExePairs(), exeExists))
+        ps.push_back(std::move(p));
     const auto result = tray::Match(bs, rs, ps);
     tray_detail::FillDiagnostics(rs, result, diagnostics);
     std::vector<int> match;
@@ -869,7 +876,14 @@ void TrayModel::Worker()
         }
         const ULONGLONG findStart = GetTickCount64();
         if (job.systemTray) {
-            PostMessageW(notify_, msg_, tray_detail::ShowOverflow(ws.uia.get(), stopEvent_) ? 5 : 3, 0);
+            // Do not synthesize a chevron click here. On Windows 11 with the shell
+            // taskbar hidden, ShowOverflow's classic BM_CLICK makes Explorer place the
+            // overflow window at (0,0) (a phantom tray / white square), the UIA hit test
+            // then fails and the resulting "unavailable" toast blocks the UI thread for
+            // seconds, which the guard reads as a hang. Ask the UI thread (which owns the
+            // chrome lease) to reveal the real taskbar for a while so the user can open
+            // the native tray themselves.
+            PostMessageW(notify_, msg_, 10, 0);
             continue;
         }
         const auto session = tray_detail::ReadShellSession();

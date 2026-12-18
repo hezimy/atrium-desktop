@@ -5,6 +5,7 @@
 #include <appmodel.h>
 
 #include <algorithm>
+#include <cstddef>
 #include <cwchar>
 #include <cwctype>
 #include <iterator>
@@ -476,6 +477,35 @@ inline std::wstring BestEffortProcessImagePath(DWORD pid)
     if (path.empty())
         path = ProcessImagePathFromSystemPid(pid);
     return path;
+}
+
+// True for a PE image linked as a console subsystem (IMAGE_SUBSYSTEM_WINDOWS_CUI).
+// Such a program has no GUI window to reveal: launching it again opens a new console
+// and, for tray-only tools, a duplicate notification icon. Used to avoid relaunching
+// them as a click fallback. Unknown/unreadable files are treated as non-console.
+inline bool IsConsoleSubsystemExe(const std::wstring& path)
+{
+    if (path.empty())
+        return false;
+    HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                              FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE)
+        return false;
+    struct Close {
+        HANDLE h;
+        ~Close() { CloseHandle(h); }
+    } closer{file};
+    IMAGE_DOS_HEADER dos{};
+    DWORD got = 0;
+    if (!ReadFile(file, &dos, sizeof(dos), &got, nullptr) || got != sizeof(dos) || dos.e_magic != IMAGE_DOS_SIGNATURE)
+        return false;
+    const LONG offset = dos.e_lfanew;
+    if (offset < 0 || SetFilePointer(file, offset, nullptr, FILE_BEGIN) == INVALID_SET_FILE_POINTER)
+        return false;
+    IMAGE_NT_HEADERS nt{};
+    if (!ReadFile(file, &nt, sizeof(nt), &got, nullptr) || got < offsetof(IMAGE_NT_HEADERS, OptionalHeader) + sizeof(WORD))
+        return false;
+    return nt.Signature == IMAGE_NT_SIGNATURE && nt.OptionalHeader.Subsystem == IMAGE_SUBSYSTEM_WINDOWS_CUI;
 }
 
 } // namespace atrium

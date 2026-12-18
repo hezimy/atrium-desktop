@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace atrium::tray {
@@ -77,5 +78,14 @@ std::wstring FallbackRecordTip(const Record& r);
 std::wstring Title(const std::wstring& tip);
 std::wstring Key(const std::wstring& text);
 Result Match(const std::vector<Button>& buttons, const std::vector<Record>& records, const std::vector<Program>& programs = {});
+// Programs inferred from tooltips remembered while hosting. Explorer rebuilds
+// NotifyIconSettings on a shell restart, so a tray-only app with no visible window
+// (Doubao) can lose both its record and its running-program match; its remembered
+// tooltip still identifies the exe. Only buttons that matched nothing are considered,
+// and only an exact tooltip match with an existing exe is inferred. `exeExists` keeps
+// this value-only (no Windows calls) and lets callers reject stale paths.
+std::vector<Program> CachedTipPrograms(const std::vector<Button>& buttons, const Result& initial,
+                                       const std::vector<std::pair<std::wstring, std::wstring>>& cached,
+                                       bool (*exeExists)(const std::wstring&));
 MergedTrayView MergeHostedIcons(const std::vector<HostedEntry>& hosted, const std::vector<ExplorerEntry>& explorer);
 } // namespace atrium::tray

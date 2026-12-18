@@ -1000,3 +1000,40 @@ TEST(TrayMatchTest, FiltersBuiltInWin11StatusPlaceholders)
     EXPECT_EQ(res.items[0].record, 3u) << "Safely Remove Hardware remains visible";
     EXPECT_EQ(res.items[1].record, 4u) << "non-explorer record remains visible";
 }
+
+TEST(TrayMatchTest, CachedTipProgramsRecoversUnmatchedTrayOnlyApp)
+{
+    // A shell restart wipes NotifyIconSettings; a tray-only app (no window) is then
+    // unmatched. Its remembered tooltip maps back to the exe so it gets real artwork
+    // and a stable name instead of the tooltip's first glyph.
+    const std::vector<Button> buttons{{L"打开豆包窗口", true, {}}, {L"Realtek Audio", false, {}}};
+    Result initial;
+    for (size_t i = 0; i < buttons.size(); ++i)
+        initial.items.push_back({i, kNone, kNone});
+    const std::vector<std::pair<std::wstring, std::wstring>> cached{{L"打开豆包窗口", L"c:\\apps\\doubao.exe"},
+                                                                    {L"Battery 44%", L"c:\\apps\\tray.exe"}};
+    const auto exists = [](const std::wstring& p) { return p == L"c:\\apps\\doubao.exe"; };
+
+    const auto programs = CachedTipPrograms(buttons, initial, cached, exists);
+    ASSERT_EQ(programs.size(), 1u);
+    EXPECT_EQ(programs[0].exe, L"c:\\apps\\doubao.exe");
+    EXPECT_EQ(programs[0].names, std::vector<std::wstring>({L"打开豆包窗口"}));
+
+    // An exact tooltip that no longer exists on disk is not inferred.
+    EXPECT_TRUE(CachedTipPrograms(buttons, initial, cached, [](const std::wstring&) { return false; }).empty());
+}
+
+TEST(TrayMatchTest, CachedTipProgramsSkipsAlreadyMatchedAndAmbiguousTips)
+{
+    const std::vector<Button> buttons{{L"Tip", false, {}}};
+    const std::vector<std::pair<std::wstring, std::wstring>> cached{{L"Tip", L"a.exe"}, {L"Tip", L"b.exe"}};
+    const auto exists = [](const std::wstring&) { return true; };
+
+    Result matched;
+    matched.items.push_back({0, 0, kNone});
+    EXPECT_TRUE(CachedTipPrograms(buttons, matched, cached, exists).empty()) << "a record-matched button is left alone";
+
+    Result unmatched;
+    unmatched.items.push_back({0, kNone, kNone});
+    EXPECT_TRUE(CachedTipPrograms(buttons, unmatched, cached, exists).empty()) << "a tip shared by several exes is not guessed";
+}

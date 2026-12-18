@@ -19,6 +19,29 @@ TEST(Win32PathTest, FoldCase)
     EXPECT_EQ(FoldCase(L"АБВГД"), L"абвгд") << "Cyrillic letters fold to lowercase";
 }
 
+TEST(Win32PathTest, ConsoleSubsystemDetection)
+{
+    EXPECT_FALSE(IsConsoleSubsystemExe(L"")) << "an empty path is not a console exe";
+    EXPECT_FALSE(IsConsoleSubsystemExe(L"C:\\No\\Such\\Folder\\missing.exe")) << "a missing file is treated as non-console";
+    const std::wstring self = ModulePath();
+    ASSERT_FALSE(self.empty());
+    // The test runner itself links as a console subsystem; assert the probe agrees
+    // with the known PE header of whichever binary is running.
+    HANDLE file = CreateFileW(self.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    ASSERT_NE(file, INVALID_HANDLE_VALUE);
+    bool expectedConsole = false;
+    IMAGE_DOS_HEADER dos{};
+    DWORD got = 0;
+    if (ReadFile(file, &dos, sizeof(dos), &got, nullptr) && got == sizeof(dos) && dos.e_magic == IMAGE_DOS_SIGNATURE &&
+        SetFilePointer(file, dos.e_lfanew, nullptr, FILE_BEGIN) != INVALID_SET_FILE_POINTER) {
+        IMAGE_NT_HEADERS nt{};
+        if (ReadFile(file, &nt, sizeof(nt), &got, nullptr) && nt.Signature == IMAGE_NT_SIGNATURE)
+            expectedConsole = nt.OptionalHeader.Subsystem == IMAGE_SUBSYSTEM_WINDOWS_CUI;
+    }
+    CloseHandle(file);
+    EXPECT_EQ(IsConsoleSubsystemExe(self), expectedConsole) << "detection matches the running binary's PE subsystem";
+}
+
 TEST(Win32PathTest, ModuleAndProcessImagePaths)
 {
     const std::wstring self = ModulePath();

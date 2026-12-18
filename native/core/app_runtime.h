@@ -60,6 +60,8 @@ class WindowPreview;
 
 inline constexpr UINT_PTR kStatusTimer = 0x52;        // the bar's status icon
 inline constexpr UINT_PTR kTrayFocusTimer = 0x53;     // after a forwarded tray click
+inline constexpr UINT_PTR kTrayRevealTimer = 0x5B;    // restore the taskbar hidden for the "System tray" button
+inline constexpr UINT kTrayRevealMs = 12000;          // long enough to open the native hidden-icons panel
 inline constexpr UINT_PTR kReadyTimer = 0x54;         // only during an update startup handshake
 inline constexpr UINT_PTR kDisplaySettleTimer = 0x56; // once more after a display change, the topology settled
 inline constexpr UINT_PTR kCaptureResumeTimer = 0x59;
@@ -130,6 +132,7 @@ struct AppState {
     std::unique_ptr<DesktopWidgets> widgets;
     std::unique_ptr<DesktopIconAvoider> desktopIcons; // desktopIconsAvoid; made when first turned on
     std::unique_ptr<SystemChrome> chrome;
+    bool systemTrayRevealHeld = false; // UI-thread owner of the temporary taskbar reveal for the "System tray" button
     std::unique_ptr<GlassMenu> menu;
     std::unique_ptr<MenuBar> menuBar; // the primary (or fixed) display's menu bar, owning shared weather/radio sources
     std::vector<std::unique_ptr<MenuBar>> secondaryMenuBars;
