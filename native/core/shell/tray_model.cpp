@@ -285,6 +285,65 @@ struct Picture {
     bool inkedOnLight = false, allowAppIcon = false;
 };
 
+// Windows 11 draws its network and volume status icons as single-colour vector glyphs
+// whose tooltip is live (Wi-Fi SSID, volume percent). Rendering those two glyphs locally
+// (4x supersampled, white premultiplied BGRA) lets MakeInked adapt them to either glass
+// tone, without depending on a DLL icon resource that Windows itself no longer uses.
+IconImage DrawStatusGlyph(int sizePx, tray::ShellGlyph glyph)
+{
+    constexpr int kSuper = 4;
+    std::vector<uint8_t> out(size_t(sizePx) * sizePx * 4, 0);
+    // Windows 11 draws the speaker as an outlined horn plus two sound-wave arcs,
+    // not a filled wedge. Distance-to-segment keeps the thin native contour.
+    const auto nearSegment = [](double x, double y, double ax, double ay, double bx, double by, double halfWidth) {
+        const double dx = bx - ax, dy = by - ay;
+        const double len2 = dx * dx + dy * dy;
+        const double t = len2 > 0 ? std::clamp(((x - ax) * dx + (y - ay) * dy) / len2, 0.0, 1.0) : 0.0;
+        return std::hypot(x - ax - t * dx, y - ay - t * dy) <= halfWidth;
+    };
+    const auto covered = [&](double x, double y) {
+        if (glyph == tray::ShellGlyph::WiFi) {
+            const double dx = x - 0.5, dy = y - 0.78;
+            const double r = std::hypot(dx, dy);
+            if (r <= 0.058)
+                return true;
+            if (dy > 0 || std::abs(std::atan2(-dx, -dy)) > 0.95)
+                return false;
+            for (double rad : {0.22, 0.38, 0.54})
+                if (std::abs(r - rad) <= 0.036)
+                    return true;
+            return false;
+        }
+        constexpr double horn[6][2] = {{0.16, 0.41}, {0.31, 0.41}, {0.50, 0.25}, {0.50, 0.75}, {0.31, 0.59}, {0.16, 0.59}};
+        for (int i = 0; i < 6; ++i) {
+            const int j = (i + 1) % 6;
+            if (nearSegment(x, y, horn[i][0], horn[i][1], horn[j][0], horn[j][1], 0.030))
+                return true;
+        }
+        const double dx = x - 0.50, dy = y - 0.50;
+        if (dx <= 0 || std::abs(std::atan2(dy, dx)) > 0.80)
+            return false;
+        const double r = std::hypot(dx, dy);
+        for (double rad : {0.14, 0.26})
+            if (std::abs(r - rad) <= 0.030)
+                return true;
+        return false;
+    };
+    for (int py = 0; py < sizePx; ++py)
+        for (int px = 0; px < sizePx; ++px) {
+            int hits = 0;
+            for (int sy = 0; sy < kSuper; ++sy)
+                for (int sx = 0; sx < kSuper; ++sx)
+                    if (covered((px + (sx + 0.5) / kSuper) / sizePx, (py + (sy + 0.5) / kSuper) / sizePx))
+                        ++hits;
+            const uint8_t a = uint8_t(hits * 255 / (kSuper * kSuper));
+            uint8_t* p = &out[(size_t(py) * sizePx + px) * 4];
+            p[0] = p[1] = p[2] = a;
+            p[3] = a;
+        }
+    return IconImage::FromBgra(sizePx, sizePx, std::move(out));
+}
+
 bool ResolveRecordAppIcon(const tray_detail::Record& r, const std::wstring& recordId, IconImage& img)
 {
     if (tray::IsShellExplorerExe(r.exe)) {
@@ -796,6 +855,7 @@ struct TrayModel::WorkerState {
     winrt::com_ptr<IUIAutomation> uia;
     uint64_t nextImageVersion = 0;
     std::map<std::wstring, Picture> pictures;
+    std::map<std::wstring, std::shared_ptr<const IconImage>> shellIcons; // built-in shell status icons without a record
     std::chrono::steady_clock::time_point retryAt = std::chrono::steady_clock::time_point::max();
     tray::ShellSession recoverySession;
     bool recoveryStarted = false;
@@ -838,7 +898,8 @@ void TrayModel::RunRefreshJob(WorkerState& ws, const tray::ShellSession& session
     for (size_t b = 0; b < buttons.size(); ++b) {
         TrayIcon t;
         t.tip = buttons[b].tip, t.promoted = buttons[b].promoted, t.index = buttons[b].index, t.recordId = buttons[b].recordId;
-        t.runtimeId = buttons[b].runtimeId, t.shell = session, t.matchMethod = tray::MethodName(buttons[b].method),
+        t.runtimeId = buttons[b].runtimeId, t.automationId = buttons[b].automationId;
+        t.shell = session, t.matchMethod = tray::MethodName(buttons[b].method),
         t.fromRecord = buttons[b].method == tray::Method::Record;
         if (match[b] >= 0) {
             const tray_detail::Record& r = records[size_t(match[b])];
@@ -847,6 +908,37 @@ void TrayModel::RunRefreshJob(WorkerState& ws, const tray::ShellSession& session
             auto& pic = ws.pictures[r.id];
             ResolveRecordPicture(r, t.recordId, pic, ws.nextImageVersion, allowAppIcon);
             t.imageVersion = pic.version, t.image = pic.image, t.inked = pic.inked, t.inkedOnLight = pic.inkedOnLight;
+        }
+        if (!t.image) {
+            // Built-in shell status icons have no IconSnapshot: Windows 11 renders their
+            // network/volume glyphs from XAML and Bluetooth/Eject from a System32 DLL.
+            if (const auto glyph = tray::KnownShellStatusGlyph(t.automationId, t.tip); glyph != tray::ShellGlyph::None) {
+                const std::wstring key = glyph == tray::ShellGlyph::WiFi ? L"sys:pnidui#3025" : L"sys:segmdl2#E994";
+                auto& cached = ws.shellIcons[key];
+                if (!cached) {
+                    IconImage native;
+                    const bool ok = glyph == tray::ShellGlyph::WiFi
+                                        ? LoadSystemIconResource(L"pnidui.dll", 3025, kIconPx, native)
+                                        : LoadSymbolFontGlyph(L"C:\\Windows\\Fonts\\segmdl2.ttf", 0xE994, kIconPx, native);
+                    cached = std::make_shared<const IconImage>(ok ? std::move(native) : DrawStatusGlyph(kIconPx, glyph));
+                }
+                t.imageVersion = ++ws.nextImageVersion;
+                t.image = cached;
+                std::tie(t.inked, t.inkedOnLight) = tray_detail::MakeInked(*cached);
+            } else if (const auto known = tray::KnownShellIconForTip(t.tip); known) {
+                const std::wstring key = known->dll + L"#" + std::to_wstring(known->index);
+                auto& cached = ws.shellIcons[key];
+                if (!cached) {
+                    IconImage img;
+                    if (LoadSystemStatusIcon(known->dll, known->index, kIconPx, img) && !img.Empty())
+                        cached = std::make_shared<const IconImage>(std::move(img));
+                }
+                if (cached) {
+                    t.imageVersion = ++ws.nextImageVersion;
+                    t.image = cached;
+                    std::tie(t.inked, t.inkedOnLight) = tray_detail::MakeInked(*cached);
+                }
+            }
         }
         icons.push_back(std::move(t));
     }
@@ -921,7 +1013,7 @@ void TrayModel::Worker()
         }
         if (!ws.uia) {
             if (!job.refresh)
-                PostMessageW(notify_, msg_, tray_detail::ShowOverflow(nullptr, stopEvent_) ? 2 : 3, 0);
+                PostMessageW(notify_, msg_, 10, 0);
             else if (!Loaded())
                 RebuildSnapshot(true, false);
             continue;

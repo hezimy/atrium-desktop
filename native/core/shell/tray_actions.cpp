@@ -78,10 +78,13 @@ void CollectHostButtons(IUIAutomation* uia, HWND host, bool promoted, bool xaml,
             continue;
         tray_detail::Found f;
         (xaml ? f.host : f.toolbar) = host;
-        BSTR name = nullptr;
+        BSTR name = nullptr, aid = nullptr;
         elem->get_CurrentName(&name);
+        elem->get_CurrentAutomationId(&aid);
         f.tip = name ? tray::RepairMojibakeTip(name) : L"";
+        f.automationId = aid ? aid : L"";
         SysFreeString(name);
+        SysFreeString(aid);
         elem->get_CurrentBoundingRectangle(&f.bounds);
         if (xaml && f.tip.empty() && f.bounds.left == 0 && f.bounds.top == 0 && f.bounds.right == 0 && f.bounds.bottom == 0) {
             BOOL offscreen = FALSE;
@@ -558,12 +561,13 @@ HRESULT PointerRightClick(IUIAutomation* uia, const tray_detail::Found& target, 
     }
     HWND opened = nullptr;
     if (!target.promoted) {
-        HWND before = tray_detail::OverflowWindow();
-        const bool visible = before && IsWindowVisible(before);
-        if (!tray_detail::ShowOverflow(uia, stopEvent))
-            return E_FAIL;
-        if (!visible)
-            opened = tray_detail::OverflowWindow();
+        // The target lives in the hidden-icons area. Synthesizing a chevron click lands
+        // the overflow at (0,0) with the shell taskbar hidden; ask the UI thread to reveal
+        // the real taskbar instead so the user can open the native panel themselves.
+        (void)uia, (void)stopEvent;
+        if (notify && msg)
+            PostMessageW(notify, msg, 10, 0);
+        return E_ABORT;
     }
     std::unique_ptr<HWND__, void (*)(HWND)> hide(opened, [](HWND h) {
         if (IsWindow(h))
@@ -907,19 +911,17 @@ void TryOverflowClickRetry(IUIAutomation* uia, HANDLE stopEvent, tray::Action ac
 {
     if (session != tray_detail::ReadShellSession())
         return;
-    HWND beforeOverflow = tray_detail::OverflowWindow();
-    const bool wasOverflowVisible = beforeOverflow && IsWindowVisible(beforeOverflow);
-    TaskbarClickReveal reveal;
-    if (!reveal.active || !tray_detail::ShowOverflow(uia, stopEvent))
-        return;
-    HWND openedOverflow = wasOverflowVisible ? nullptr : tray_detail::OverflowWindow();
+    // Reacquire the target after a shell change, but do not synthesize a chevron click:
+    // ShowOverflow's classic BM_CLICK lands the overflow window at (0,0) while Atrium hides
+    // the shell taskbar, leaving a phantom tray at the screen origin and an "unavailable"
+    // toast. Let the UI thread reveal the real taskbar instead so the user can open the
+    // native hidden-icons panel themselves.
+    (void)uia, (void)stopEvent;
     session = tray_detail::ReadShellSession();
     target = acquire();
     Log(L"tray: click overflow reacquire resolved=%d", target != nullptr);
     if (target)
         result = tray::Dispatch(action, target->toolbar != nullptr, invoke, observe);
-    if (openedOverflow && IsWindow(openedOverflow) && result.outcome != tray::Outcome::Unavailable)
-        ShowWindowAsync(openedOverflow, SW_HIDE);
 }
 
 void SanitizeFallbackIconIdentity(TrayIcon& requestIcon)
@@ -996,14 +998,13 @@ void TrayModel::RunClickJob(IUIAutomation* uia, const Job& job, const tray::Shel
         observed = IsTrayOwnerForeground(job.icon.exe, targetPid);
     if (!observed && job.action != tray::Action::Right && !job.icon.exe.empty() && !tray::IsShellExplorerExe(job.icon.exe) &&
         tray::ShouldAllowExeForegroundFallback(job.allowProgramWake))
-        observed = ForegroundExisting(job.icon.exe, targetPid, stopEvent_), Log(L"tray: click foreground-existing observed=%d", observed);
-    bool shown = false;
-    if (!observed) {
-        TaskbarClickReveal reveal;
-        shown = reveal.active && tray_detail::ShowOverflow(uia, stopEvent_);
-    }
-    Log(L"tray: click end result=%s elapsed=%llu ms", observed ? L"observed" : shown ? L"system-tray" : L"needs-user", GetTickCount64() - findStart);
-    PostMessageW(notify_, msg_, observed ? 1 : shown ? 2 : 3, 0);
+        observed = ForegroundExisting(job.icon.exe, targetPid, stopEvent_, tray::ShouldShowHiddenMainWindowOnWake(job.icon.packageFamily.empty())), Log(L"tray: click foreground-existing observed=%d", observed);
+    // When the click could not be confirmed (typically a built-in shell icon such as
+    // Bluetooth Devices sitting in the hidden-icons area), reveal the real taskbar rather
+    // than synthesizing a chevron click. The user opens the native hidden-icons panel and
+    // the icon becomes directly clickable; no BM_CLICK at (0,0) and no "unavailable" toast.
+    Log(L"tray: click end result=%s elapsed=%llu ms", observed ? L"observed" : L"revealed-system-tray", GetTickCount64() - findStart);
+    PostMessageW(notify_, msg_, observed ? 1 : 10, 0);
 }
 
 } // namespace atrium

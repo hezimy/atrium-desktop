@@ -74,6 +74,18 @@ struct MergedTrayView {
 bool IsShellExplorerExe(const std::wstring& exe);
 bool IsBuiltInShellStatusGuid(const std::wstring& exe, const std::wstring& guidOrId);
 std::optional<ShellTrayKnown> KnownShellTray(const std::wstring& guidOrId);
+// System icon resource for a built-in shell status icon identified only by its tooltip,
+// when no NotifyIconSettings record exists (e.g. Bluetooth Devices after an Explorer restart).
+struct ShellStatusIcon {
+    std::wstring dll;
+    int index = 0;
+};
+std::optional<ShellStatusIcon> KnownShellIconForTip(const std::wstring& tip);
+// Built-in status glyphs whose icon Windows draws from XAML rather than a DLL resource.
+// The tooltip is dynamic (Wi-Fi SSID, volume percent), so identification uses the stable
+// UIA AutomationId GUID where present and otherwise a stable tooltip prefix.
+enum class ShellGlyph { None, WiFi, Speaker };
+ShellGlyph KnownShellStatusGlyph(const std::wstring& automationId, const std::wstring& tip);
 std::wstring RepairMojibakeTip(const std::wstring& tip);
 std::wstring FallbackRecordTip(const Record& r);
 std::wstring Title(const std::wstring& tip);

@@ -38,6 +38,15 @@ bool PinPathHasUsableIcon(const std::wstring& pinPath);
 // thread. COM must be initialised on the calling thread.
 // thumbnail: the picture itself (an image file) rather than its icon.
 bool LoadShellImage(const std::wstring& parsingName, int sizePx, IconImage& out, bool thumbnail = false);
+// Built-in Windows status icon from a System32 DLL/CPl resource (e.g. bthprops.cpl, 2 for
+// the Bluetooth Devices tray icon). A bare DLL name is resolved under the system directory.
+bool LoadSystemStatusIcon(const std::wstring& dllName, int index, int sizePx, IconImage& out);
+// Load a System32 icon group by its resource ID (e.g. pnidui.dll 3025, the Wi-Fi
+// signal-arc icon). Unlike SHDefExtractIconW's ordinal index, this uses the ID directly.
+bool LoadSystemIconResource(const std::wstring& dllName, int resourceId, int sizePx, IconImage& out);
+// Render a glyph from a system symbol font (e.g. Segoe MDL2 Assets U+E994, the Windows 11
+// outlined speaker icon) as a white single-colour IconImage for MakeInked.
+bool LoadSymbolFontGlyph(const std::wstring& fontPath, wchar_t codepoint, int sizePx, IconImage& out);
 // Loads an icon from a path and resource index (e.g. from PKEY_AppUserModel_RelaunchIconResource).
 bool LoadIconResourceImage(const std::wstring& path, int index, int sizePx, IconImage& out);
 // Atrium's own programs (Atrium.exe, Atrium.Settings.exe): their icon read from the file

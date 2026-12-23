@@ -1026,4 +1026,143 @@ bool LoadShellImage(const std::wstring& parsingName, int sizePx, IconImage& out,
     return true;
 }
 
+bool LoadSystemStatusIcon(const std::wstring& dllName, int index, int sizePx, IconImage& out)
+{
+    // A bare DLL name has no parsing name for SHCreateItemFromParsingName; resolve it
+    // under System32 so SHDefExtractIconW reads the exact resource Windows' tray uses.
+    if (dllName.empty() || index < 0 || sizePx <= 0 || dllName.find_first_of(L"\\/") != std::wstring::npos)
+        return false;
+    wchar_t sysDir[MAX_PATH]{};
+    const UINT n = GetSystemDirectoryW(sysDir, MAX_PATH);
+    if (n == 0 || n >= MAX_PATH)
+        return false;
+    const std::wstring path = std::wstring(sysDir, n) + L"\\" + dllName;
+    if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES)
+        return false;
+    return ExtractIconResource(path, index, sizePx, out);
+}
+
+#pragma pack(push, 1)
+struct SystemIconGroupDir {
+    WORD reserved, type, count;
+};
+struct SystemIconGroupEntry {
+    BYTE width, height, colorCount, reserved;
+    WORD planes, bitCount;
+    DWORD bytesInRes;
+    WORD id;
+};
+#pragma pack(pop)
+
+bool LoadSystemIconResource(const std::wstring& dllName, int resourceId, int sizePx, IconImage& out)
+{
+    if (dllName.empty() || resourceId <= 0 || sizePx <= 0 || dllName.find_first_of(L"\\/") != std::wstring::npos)
+        return false;
+    wchar_t sysDir[MAX_PATH]{};
+    const UINT n = GetSystemDirectoryW(sysDir, MAX_PATH);
+    if (n == 0 || n >= MAX_PATH)
+        return false;
+    const std::wstring path = std::wstring(sysDir, n) + L"\\" + dllName;
+    if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES)
+        return false;
+    HMODULE dll = LoadLibraryExW(path.c_str(), nullptr, LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE);
+    if (!dll)
+        return false;
+    HRSRC group = FindResourceW(dll, MAKEINTRESOURCEW(resourceId), RT_GROUP_ICON);
+    HICON icon = nullptr;
+    if (group) {
+        if (HGLOBAL g = LoadResource(dll, group)) {
+            if (const auto* dir = static_cast<const SystemIconGroupDir*>(LockResource(g)); dir && dir->count > 0) {
+                const auto* entries = reinterpret_cast<const SystemIconGroupEntry*>(dir + 1);
+                int best = 0;
+                for (WORD i = 1; i < dir->count; ++i)
+                    if (entries[i].width >= entries[best].width)
+                        best = i;
+                if (HRSRC image = FindResourceW(dll, MAKEINTRESOURCEW(entries[best].id), RT_ICON)) {
+                    if (HGLOBAL ig = LoadResource(dll, image)) {
+                        if (BYTE* data = static_cast<BYTE*>(LockResource(ig)))
+                            icon = CreateIconFromResourceEx(data, SizeofResource(dll, image), TRUE, 0x00030000, sizePx, sizePx, LR_DEFAULTCOLOR);
+                    }
+                }
+            }
+        }
+    }
+    bool ok = false;
+    if (icon) {
+        IconImage raw;
+        ok = HIconToImage(icon, raw);
+        DestroyIcon(icon);
+        if (ok) {
+            out = ApplySquircleMaskIfFullBleed(FitToSquare(raw, sizePx));
+            if (!HasVisibleIconPixels(out)) {
+                out = {};
+                ok = false;
+            }
+        }
+    }
+    FreeLibrary(dll);
+    return ok;
+}
+
+bool LoadSymbolFontGlyph(const std::wstring& fontPath, wchar_t codepoint, int sizePx, IconImage& out)
+{
+    // Win11's taskbar/volume-flyout speaker is an outlined glyph from the system symbol
+    // font, not a DLL icon resource. GGO_GRAY8_BITMAP gives an antialiased 0..64 mask.
+    if (fontPath.empty() || sizePx <= 0 || GetFileAttributesW(fontPath.c_str()) == INVALID_FILE_ATTRIBUTES)
+        return false;
+    const int added = AddFontResourceExW(fontPath.c_str(), FR_PRIVATE, nullptr);
+    HDC dc = CreateCompatibleDC(nullptr);
+    HFONT font = CreateFontW(sizePx, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+                             CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH, L"Segoe MDL2 Assets");
+    if (!dc || !font) {
+        if (font) DeleteObject(font);
+        if (dc) DeleteDC(dc);
+        if (added) RemoveFontResourceExW(fontPath.c_str(), FR_PRIVATE, nullptr);
+        return false;
+    }
+    HGDIOBJ old = SelectObject(dc, font);
+    GLYPHMETRICS gm{};
+    MAT2 mat{};
+    mat.eM11.value = 1;
+    mat.eM22.value = 1;
+    const DWORD bytes = GetGlyphOutlineW(dc, codepoint, GGO_GRAY8_BITMAP, &gm, 0, nullptr, &mat);
+    std::vector<uint8_t> mask;
+    if (bytes && bytes < (1u << 20) && gm.gmBlackBoxX > 0 && gm.gmBlackBoxY > 0) {
+        const size_t stride = (size_t(gm.gmBlackBoxX) + 3) & ~size_t(3);
+        mask.resize(stride * gm.gmBlackBoxY);
+        if (GetGlyphOutlineW(dc, codepoint, GGO_GRAY8_BITMAP, &gm, DWORD(mask.size()), mask.data(), &mat) == bytes)
+            mask.resize(size_t(gm.gmBlackBoxX) * gm.gmBlackBoxY);
+        else
+            mask.clear();
+    }
+    SelectObject(dc, old);
+    DeleteObject(font);
+    DeleteDC(dc);
+    if (added)
+        RemoveFontResourceExW(fontPath.c_str(), FR_PRIVATE, nullptr);
+    if (mask.empty())
+        return false;
+    // Place the glyph centred inside a sizePx square as white premultiplied BGRA so
+    // MakeInked adapts it to bright or dark glass, like the native single-tone glyph.
+    std::vector<uint8_t> bgra(size_t(sizePx) * sizePx * 4, 0);
+    const int ox = (sizePx - int(gm.gmBlackBoxX)) / 2;
+    const int oy = (sizePx - int(gm.gmBlackBoxY)) / 2;
+    for (unsigned y = 0; y < gm.gmBlackBoxY; ++y) {
+        const int dy = oy + int(y);
+        if (dy < 0 || dy >= sizePx)
+            continue;
+        for (unsigned x = 0; x < gm.gmBlackBoxX; ++x) {
+            const int dx = ox + int(x);
+            if (dx < 0 || dx >= sizePx)
+                continue;
+            const uint8_t a = uint8_t(std::min(255u, unsigned(mask[size_t(y) * gm.gmBlackBoxX + x]) * 255u / 64u));
+            uint8_t* p = &bgra[(size_t(dy) * sizePx + dx) * 4];
+            p[0] = p[1] = p[2] = a;
+            p[3] = a;
+        }
+    }
+    out = IconImage::FromBgra(sizePx, sizePx, std::move(bgra));
+    return !out.Empty() && HasVisibleIconPixels(out);
+}
+
 } // namespace atrium

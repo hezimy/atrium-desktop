@@ -55,6 +55,7 @@ struct TrayIcon {
     std::wstring matchMethod;
     bool fromRecord = false;
     std::wstring recordId; // stable Windows identity, also before the overflow UI exists
+    std::wstring automationId; // UIA AutomationId (built-in status icons carry a stable GUID)
     std::wstring hostKey;  // an icon the tray host received (TrayHost); empty: read from Explorer
     DWORD pid = 0;         // its window's process (hosted)
     bool appTooltip = false; // a version 4 app drawing its own tooltip (NIN_POPUPOPEN): no standard one
@@ -84,6 +85,7 @@ struct Found {
     int index = 0;
     RECT bounds{};
     std::wstring recordId;
+    std::wstring automationId;
     tray::Method method = tray::Method::Unknown;
     std::vector<int> runtimeId;
 };

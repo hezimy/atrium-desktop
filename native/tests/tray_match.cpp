@@ -1190,3 +1190,50 @@ TEST(TrayMatchTest, CachedTipProgramsSkipsAlreadyMatchedAndAmbiguousTips)
     unmatched.items.push_back({0, kNone, kNone});
     EXPECT_TRUE(CachedTipPrograms(buttons, unmatched, cached, exists).empty()) << "a tip shared by several exes is not guessed";
 }
+
+TEST(TrayMatchTest, KnownShellIconForTip)
+{
+    const auto bt = KnownShellIconForTip(L"蓝牙设备");
+    ASSERT_TRUE(bt.has_value());
+    EXPECT_EQ(bt->dll, L"bthprops.cpl");
+    EXPECT_EQ(bt->index, 2) << "index 2 is the blue/white Bluetooth symbol Windows' tray shows";
+    const auto btEn = KnownShellIconForTip(L"Bluetooth Devices");
+    ASSERT_TRUE(btEn.has_value());
+    EXPECT_EQ(btEn->dll, L"bthprops.cpl");
+    EXPECT_EQ(btEn->index, 2);
+    const auto eject = KnownShellIconForTip(L"安全删除硬件并弹出媒体");
+    ASSERT_TRUE(eject.has_value());
+    EXPECT_EQ(eject->dll, L"hotplug.dll");
+    EXPECT_EQ(eject->index, 0);
+    EXPECT_FALSE(KnownShellIconForTip(L"扬声器: 80%").has_value());
+    EXPECT_FALSE(KnownShellIconForTip(L"").has_value());
+}
+
+TEST(TrayMatchTest, KnownShellStatusGlyph)
+{
+    EXPECT_EQ(KnownShellStatusGlyph(L"{7820AE74-23E3-4229-82C1-E41CB67D5B9C}", L"XD22 3\nInternet"), ShellGlyph::WiFi)
+        << "Wi-Fi tooltip is a live SSID, so the stable UIA GUID identifies it";
+    EXPECT_EQ(KnownShellStatusGlyph(L"", L"扬声器: 80%"), ShellGlyph::Speaker);
+    EXPECT_EQ(KnownShellStatusGlyph(L"", L"Speakers: 40%"), ShellGlyph::Speaker);
+    EXPECT_EQ(KnownShellStatusGlyph(L"", L"蓝牙设备"), ShellGlyph::None);
+    EXPECT_EQ(KnownShellStatusGlyph(L"", L"XD22 3"), ShellGlyph::None) << "an SSID alone is not guessed";
+}
+
+TEST(TrayMatchTest, DuplicateExeProgramsAreNotAmbiguous)
+{
+    // One exe can be supplied both by its running-program names and by the tooltip
+    // remembered while hosting; equal scores from the same exe must still match.
+    const std::vector<Button> buttons{{L"Atrium", false, {}}};
+    std::vector<Program> programs;
+    programs.push_back({L"d:\\program files\\atrium\\atrium.exe", {L"Atrium"}});
+    programs.push_back({L"D:\\Program Files\\Atrium\\Atrium.exe", {L"Atrium"}});
+    const Result out = Match(buttons, {}, programs);
+    ASSERT_EQ(out.items.size(), 1u);
+    EXPECT_EQ(out.items[0].program, 0u) << "same exe twice is one identity";
+    EXPECT_EQ(out.items[0].method, Method::Running);
+
+    programs[1].exe = L"c:\\other\\AtriumClone.exe";
+    const Result ambiguous = Match(buttons, {}, programs);
+    ASSERT_EQ(ambiguous.items.size(), 1u);
+    EXPECT_EQ(ambiguous.items[0].program, kNone) << "two different exes with the same name stay ambiguous";
+}

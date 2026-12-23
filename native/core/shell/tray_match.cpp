@@ -86,6 +86,25 @@ std::optional<ShellTrayKnown> KnownShellTray(const std::wstring& guidOrId)
                               nullptr};
     return std::nullopt;
 }
+std::optional<ShellStatusIcon> KnownShellIconForTip(const std::wstring& tip)
+{
+    const std::wstring t = Title(tip);
+    if (t == L"蓝牙设备" || t == L"Bluetooth Devices" || t == L"Bluetooth")
+        return ShellStatusIcon{L"bthprops.cpl", 2};
+    if (t == L"安全删除硬件并弹出媒体" || t == L"Safely Remove Hardware and Eject Media")
+        return ShellStatusIcon{L"hotplug.dll", 0};
+    return std::nullopt;
+}
+ShellGlyph KnownShellStatusGlyph(const std::wstring& automationId, const std::wstring& tip)
+{
+    if (NormalizeGuid(automationId) == L"7820AE74-23E3-4229-82C1-E41CB67D5B9C")
+        return ShellGlyph::WiFi;
+    const std::wstring t = Title(tip);
+    for (std::wstring_view prefix : {L"扬声器:", L"Speakers:", L"音量", L"Volume", L"耳机:", L"Headphones:"})
+        if (t.starts_with(prefix))
+            return ShellGlyph::Speaker;
+    return ShellGlyph::None;
+}
 std::wstring FallbackRecordTip(const Record& r)
 {
     if (!r.tip.empty())
@@ -288,16 +307,22 @@ void MatchRunningPrograms(const std::vector<Button>& buttons, const std::vector<
         if (item.record != kNone)
             continue;
         int best = 79;
-        bool tied = false;
+        std::vector<size_t> tiedAtBest;
         for (size_t p = 0; p < programs.size(); ++p) {
             int score = Score(buttons[item.button].tip, programs[p].names, programs[p].firstTitle);
             if (score > best)
-                best = score, item.program = p, tied = false;
+                best = score, tiedAtBest = {p};
             else if (score == best)
-                tied = true;
+                tiedAtBest.push_back(p);
         }
-        if (tied)
-            item.program = kNone;
+        // One exe can be listed twice (its running-program names and the tooltip
+        // remembered while hosting). That is one identity, not an ambiguity; only
+        // different exes scoring equally should cancel the match.
+        bool ambiguous = false;
+        for (size_t p : tiedAtBest)
+            if (Key(programs[p].exe) != Key(programs[tiedAtBest.front()].exe))
+                ambiguous = true;
+        item.program = (!ambiguous && !tiedAtBest.empty()) ? tiedAtBest.front() : kNone;
         if (item.program != kNone)
             item.method = Method::Running;
     }
