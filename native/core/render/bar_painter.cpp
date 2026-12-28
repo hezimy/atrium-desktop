@@ -187,7 +187,10 @@ void DrawItemPlates(ID2D1DeviceContext2* d2d, const BarScene& scene, ID2D1SolidC
         d2d->SetTransform(D2D1::Matrix3x2F::Scale(grow, grow, plateAnchor) * D2D1::Matrix3x2F::Translation(plateShift.x, plateShift.y));
         FillContinuousRect(d2d, plateArea, scene.plateRadius, brush);
     }
-    const float plateA = (magnifying ? 0.f : hover) + 0.4f * lift;
+    // Personal fork: fade the hover plate out as the icon magnifies. A plate scaled
+    // from its bottom edge grows past the glass top and gets clipped to a flat edge.
+    const float fade = std::clamp(1.f - (grow - 1.f) * 8.f, 0.f, 1.f);
+    const float plateA = ((magnifying ? 0.f : hover) + 0.4f * lift) * fade;
     if (plateA > 0.001f) {
         D2D1_COLOR_F c = wash;
         c.a *= std::min(plateA, 1.6f);
@@ -598,21 +601,20 @@ bool BarPainter::StatusInk(const BarScene& scene, const Readback& backdrop, cons
         const float weight = plate.right - plate.left;
         total += weight * lum;
         width += weight;
-        motion_[key].backingTarget = lum;
+        // Personal fork: use the sampled luminance for ink colour only, never draw a
+        // permanent contrast plate behind right-hand system icons.
+        motion_[key].backingTarget = 0;
     };
     sample(L"#clock", scene.clock);
     for (const auto& entry : scene.extras)
         sample(entry.key, entry.plate);
     const bool dark = total > width * kDarkInkAbove ? true : total < width * kLightInkBelow ? false : previous;
     auto balance = [&](const std::wstring& key, const D2D1_RECT_F& plate) {
+        (void)plate;
         auto& m = motion_[key];
-        auto& target = m.backingTarget;
-        const float amount = !automatic || plate.right <= plate.left ? 0.f :
-                             dark                                    ? std::max(0.f, kLightInkBelow - target) :
-                                                                       std::min(0.f, kDarkInkAbove - target);
-        // Quantize slight backdrop noise so the cached content layer can settle.
-        target = std::round(std::clamp(amount, -0.4f, 0.4f) * 20.f) / 20.f;
-        lastAnimActive_ |= m.backing != target; // Wake the idle layer even if only the backdrop changed.
+        // Personal fork: the automatic contrast plate is disabled in sample() above.
+        m.backingTarget = 0;
+        lastAnimActive_ |= m.backing != m.backingTarget; // Wake the idle layer even if only the backdrop changed.
     };
     balance(L"#clock", scene.clock);
     for (const auto& entry : scene.extras) {
