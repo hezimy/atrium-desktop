@@ -11,8 +11,9 @@ internal static class Program
         if (Directory.Exists(profile)) Environment.CurrentDirectory = profile;
         // A BITS completion launches the same executable without creating XAML,
         // a window, a graphics device, or the settings-window singleton.
+        // Personal fork: upstream update background tasks are disabled.
         if (args.Length > 0 && args[0] is "--queue-update" or "--finish-update" or "--resume-update")
-            return Task.Run(() => ReleaseInstaller.RunBackground(args)).GetAwaiter().GetResult();
+            return 0;
         XamlGeneratedProgram.XamlGeneratedMain();
         return 0;
     }

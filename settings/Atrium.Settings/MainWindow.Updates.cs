@@ -134,6 +134,7 @@ public sealed partial class MainWindow
 
     private void OnOpenUpdate(object sender, RoutedEventArgs e) => SelectPage(9);
 
+    // Personal fork: upstream update checks are disabled in ReleaseInfo.FetchLatestAsync.
     private async void OnCheckForUpdates(object sender, RoutedEventArgs e) => await CheckForUpdatesAsync();
 
     private async Task CheckForUpdatesAsync(bool isAuto = false)

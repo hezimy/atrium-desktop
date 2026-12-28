@@ -291,7 +291,7 @@ void TrayPanel::ShowTip()
     const float s = surface_.Scale();
     const D2D1_RECT_F cell = CellRect(i);
     const std::wstring text = TrayIconDisplayName(icons_[i]);
-    if (tip_ && IsWindowVisible(tip_) && text == tipText_ && EqualRect(&cellPx, &tipCell_))
+    if (tip_ && tip_->Visible() && text == tipText_ && EqualRect(&cellPx, &tipCell_))
         return;
     constexpr float kMaxW = 320.f, kPadX = design::kControlTooltipPadX, kPadY = design::kSpaceXs, kMinH = design::kControlTooltipHeight;
     float wDip = 120.f, hDip = kMinH;

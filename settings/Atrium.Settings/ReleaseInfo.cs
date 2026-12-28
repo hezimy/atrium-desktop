@@ -1,4 +1,3 @@
-using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json;
 
@@ -19,12 +18,18 @@ internal sealed record ReleaseInfo(Version Version, string Tag, Uri Page, Uri? D
 
     public static async Task<ReleaseInfo?> FetchLatestAsync(CancellationToken cancel)
     {
+        // Personal fork: never query the upstream repository for releases.
+#if false
         using var response = await Http.GetAsync("https://api.github.com/repos/wynter-yaxley/atrium-desktop/releases/latest", cancel);
         if (response.StatusCode == HttpStatusCode.NotFound) return null;
         response.EnsureSuccessStatusCode();
         using var stream = await response.Content.ReadAsStreamAsync(cancel);
         using var json = await JsonDocument.ParseAsync(stream, cancellationToken: cancel);
         return FromJson(json.RootElement);
+#else
+        await Task.CompletedTask;
+        return null;
+#endif
     }
 
     internal static ReleaseInfo FromJson(JsonElement release)

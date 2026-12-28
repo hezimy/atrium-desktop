@@ -422,7 +422,7 @@ bool ResponseChanged(const ResponseState& before, const ResponseState& after, tr
     return action != tray::Action::Right && after.foreground && before.foreground != after.foreground;
 }
 
-bool ForegroundExistingForPid(const std::wstring& exe, DWORD targetPid, HANDLE stopEvent)
+bool ForegroundExistingForPid(const std::wstring& exe, DWORD targetPid, HANDLE stopEvent, bool showHiddenMainWindow = true)
 {
     const auto state = CaptureResponse(exe, targetPid, tray::Action::Left, targetPid != 0);
     bool anyAppWindow = false;
@@ -441,7 +441,7 @@ bool ForegroundExistingForPid(const std::wstring& exe, DWORD targetPid, HANDLE s
         }
     }
     // An app closed to its tray icon has only a hidden main window: show that one (#160).
-    if (anyAppWindow)
+    if (anyAppWindow || !showHiddenMainWindow)
         return false;
     const HWND hidden = detail::FindHiddenMainWindowForExe(exe, targetPid);
     if (!hidden)
@@ -459,12 +459,12 @@ bool ForegroundExistingForPid(const std::wstring& exe, DWORD targetPid, HANDLE s
     return false;
 }
 
-bool ForegroundExisting(const std::wstring& exe, DWORD targetPid, HANDLE stopEvent)
+bool ForegroundExisting(const std::wstring& exe, DWORD targetPid, HANDLE stopEvent, bool showHiddenMainWindow = true)
 {
-    if (ForegroundExistingForPid(exe, targetPid, stopEvent))
+    if (ForegroundExistingForPid(exe, targetPid, stopEvent, showHiddenMainWindow))
         return true;
     if (targetPid != 0 && !IsMultiInstanceMessenger(exe))
-        return ForegroundExistingForPid(exe, 0, stopEvent);
+        return ForegroundExistingForPid(exe, 0, stopEvent, showHiddenMainWindow);
     return false;
 }
 

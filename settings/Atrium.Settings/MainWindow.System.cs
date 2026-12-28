@@ -223,13 +223,7 @@ public sealed partial class MainWindow
         if (!_startupUpdateChecked)
         {
             _startupUpdateChecked = true;
-            if (!CoreClient.Development)
-            {
-                if (_session.Saved.AutoUpdate)
-                    _ = CheckForUpdatesAsync(isAuto: true);
-                else
-                    _ = RefreshDownloadAsync();
-            }
+            // Personal fork: upstream release checks are disabled.
         }
         if (_session.HasUnsavedChanges && !_session.HasPinOverflow) SchedulePreview();
         if (Content is FrameworkElement { IsLoaded: true }) App.SignalStartupReady(_client.Connected && _client.StateConfirmed);

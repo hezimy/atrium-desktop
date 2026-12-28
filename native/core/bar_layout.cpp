@@ -463,6 +463,7 @@ void Bar::BuildLayoutScene(const RelayoutTarget& target, const LayoutMetrics& m)
         cursor -= m.gap;
         return left;
     };
+    std::map<std::wstring, CachedIcon> keep;
     std::vector<RightEntry> right{{kDesktopKey, m.deskW, std::nullopt, m.showDesktop},
                                   {kNotifyKey, m.plate, dnd_ ? Icon::BellOff : Icon::Bell, m.showNotifications},
                                   {kClockKey, m.clockW, std::nullopt, m.clockW != 0},
@@ -515,7 +516,6 @@ void Bar::BuildLayoutScene(const RelayoutTarget& target, const LayoutMetrics& m)
         hits_.push_back({key, RECT{hitL, hitTop, hitR, hitBottom}});
         ++leftIdx;
     }
-    std::map<std::wstring, CachedIcon> keep;
     for (int k = 0; k < m.shownApps; ++k) {
         const int i = order[size_t(k)];
         const TaskItem& t = items_[size_t(i)];

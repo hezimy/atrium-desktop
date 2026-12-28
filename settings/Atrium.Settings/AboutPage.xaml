@@ -22,7 +22,7 @@
                 </StackPanel>
             </Grid>
         </Border>
-        <StackPanel>
+        <StackPanel Visibility="Collapsed">
             <TextBlock Text="Software update" Style="{StaticResource SectionStyle}" />
             <StackPanel Spacing="12">
                 <Border Style="{StaticResource TileStyle}">
