@@ -124,5 +124,48 @@ TEST(TrayPin, NameStripsNewlinesFromMetadata)
     EXPECT_EQ(TrayPinName(L"NectarLink\nbuild 2", L"", L"D:\\Apps\\n.exe", L""), L"NectarLink");
 }
 
+TEST(TrayPin, SystemStatusIconsGetStableKeysAndNames)
+{
+    TrayIcon speaker;
+    speaker.tip = L"扬声器: 80%";
+    EXPECT_EQ(TrayPinKey(speaker), L"sys:speaker");
+    speaker.tip = L"Speakers: 12%";
+    EXPECT_EQ(TrayPinKey(speaker), L"sys:speaker");
+
+    TrayIcon wifi;
+    wifi.automationId = L"{7820AE74-23E3-4229-82C1-E41CB67D5B9C}";
+    wifi.tip = L"XD22 3";
+    EXPECT_EQ(TrayPinKey(wifi), L"sys:wifi");
+
+    TrayIcon bluetooth;
+    bluetooth.tip = L"蓝牙设备";
+    EXPECT_EQ(TrayPinKey(bluetooth), L"sys:bluetooth");
+
+    TrayIcon eject;
+    eject.tip = L"安全删除硬件并弹出媒体";
+    EXPECT_EQ(TrayPinKey(eject), L"sys:eject");
+
+    EXPECT_EQ(SystemStatusPinName(L"sys:speaker"), L"System speaker");
+    EXPECT_EQ(SystemStatusPinName(L"sys:wifi"), L"System Wi-Fi");
+    EXPECT_EQ(SystemStatusPinName(L"sys:bluetooth"), L"Bluetooth Devices");
+    EXPECT_EQ(SystemStatusPinName(L"sys:eject"), L"Safely Remove Hardware");
+    EXPECT_EQ(SystemStatusPinName(L"exe:c:\\apps\\foo.exe"), L"");
+}
+
+TEST(TrayPin, SystemStatusIconsCanBePinnedAndOrderedWithApps)
+{
+    TrayIcon speaker;
+    speaker.tip = L"扬声器: 80%";
+    const TrayIcon app = MakeIcon(L"C:\\Apps\\EarTrumpet.exe", L"");
+    const std::vector<TrayIcon> icons{app, speaker};
+    const std::vector<std::wstring> keys{L"sys:speaker", L"exe:c:\\apps\\eartrumpet.exe"};
+    const auto pinned = PinnedTrayIcons(icons, keys);
+    ASSERT_EQ(pinned.size(), size_t(2));
+    EXPECT_EQ(pinned[0]->tip, L"扬声器: 80%");
+    EXPECT_EQ(pinned[1]->exe, L"C:\\Apps\\EarTrumpet.exe");
+    EXPECT_TRUE(TrayMatchesPin(speaker, L"sys:speaker"));
+    EXPECT_FALSE(TrayMatchesPin(speaker, L"sys:wifi"));
+}
+
 } // namespace
 } // namespace atrium

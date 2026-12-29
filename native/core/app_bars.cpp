@@ -117,8 +117,9 @@ std::vector<TrayPinChoice> TrayPinChoices()
         if (key.empty() || std::ranges::find(seen, key) != seen.end())
             continue;
         seen.push_back(key);
-        const std::wstring name = TrayPinName(ExeVersionName(icon.exe, L"FileDescription"),
-                                              ExeVersionName(icon.exe, L"ProductName"), icon.exe, icon.tip);
+        const std::wstring name = key.starts_with(L"sys:") ? SystemStatusPinName(key) :
+                                                             TrayPinName(ExeVersionName(icon.exe, L"FileDescription"),
+                                                                         ExeVersionName(icon.exe, L"ProductName"), icon.exe, icon.tip);
         out.push_back({key, name, std::ranges::find(keys, key) != keys.end()});
     }
     return out;

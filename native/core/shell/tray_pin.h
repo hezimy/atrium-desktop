@@ -38,6 +38,43 @@ inline std::wstring TrayPinName(const std::wstring& description, const std::wstr
     return TrayPinNameField(tip);
 }
 
+// Stable pin key for built-in Windows status icons that have no exe/package identity,
+// such as the system speaker, Wi-Fi and Bluetooth glyphs. Their tooltip changes with
+// volume / SSID, so they use the same stable rules as the native icon loader in
+// tray_model.cpp. Giving them a key lets the settings page offer them as independent
+// pins that can be toggled and ordered like any application icon.
+inline std::wstring SystemStatusPinKey(const TrayIcon& icon)
+{
+    switch (tray::KnownShellStatusGlyph(icon.automationId, icon.tip)) {
+        case tray::ShellGlyph::WiFi:
+            return L"sys:wifi";
+        case tray::ShellGlyph::Speaker:
+            return L"sys:speaker";
+        default:
+            break;
+    }
+    if (const auto dll = tray::KnownShellIconForTip(icon.tip)) {
+        if (dll->dll == L"bthprops.cpl")
+            return L"sys:bluetooth";
+        if (dll->dll == L"hotplug.dll")
+            return L"sys:eject";
+    }
+    return {};
+}
+
+inline std::wstring SystemStatusPinName(const std::wstring& key)
+{
+    if (key == L"sys:speaker")
+        return L"System speaker";
+    if (key == L"sys:wifi")
+        return L"System Wi-Fi";
+    if (key == L"sys:bluetooth")
+        return L"Bluetooth Devices";
+    if (key == L"sys:eject")
+        return L"Safely Remove Hardware";
+    return {};
+}
+
 // The key saved in Settings::trayOnBar, lower case. Empty when the icon has no
 // trustworthy identity: such an icon cannot be pinned (a display-only exe is
 // deliberately rejected, as elsewhere in the tray code).
@@ -47,7 +84,7 @@ inline std::wstring TrayPinKey(const TrayIcon& icon)
         return L"pkg:" + icon.packageFamily;
     if (icon.trustedIdentity && !icon.exe.empty())
         return L"exe:" + FoldCase(icon.exe);
-    return {};
+    return SystemStatusPinKey(icon);
 }
 
 // A saved pin stores the exe's full path. Programs get reinstalled to a different

@@ -808,10 +808,12 @@
                             <StackPanel Spacing="8" Margin="0,6,0,0">
                                 <TextBlock Text="Pinned to the taskbar" Style="{StaticResource SectionStyle}" Margin="4,0,0,0" />
                                 <TextBlock Style="{StaticResource RowNoteStyle}" Margin="4,0,0,0"
-                                           Text="Show these icons directly on the right of the taskbar instead of in the tray panel. Each icon's own menu still opens from the bar." />
+                                           Text="Show these icons directly on the right of the taskbar instead of in the tray panel. Each icon's own menu still opens from the bar. Checked icons come first; drag them to change their order on the bar." />
                                 <Border Style="{StaticResource GroupStyle}">
                                     <Grid>
                                         <ListView x:Name="TrayPinList" SelectionMode="None" IsItemClickEnabled="False"
+                                                  CanReorderItems="True" CanDragItems="True" AllowDrop="True"
+                                                  DragItemsCompleted="OnTrayPinDragCompleted"
                                                   ItemContainerStyle="{StaticResource PinItemStyle}" AutomationProperties.Name="Pinned to the taskbar" Padding="0,4,0,4">
                                             <ListView.ItemsPanel>
                                                 <ItemsPanelTemplate><StackPanel /></ItemsPanelTemplate>
@@ -824,10 +826,8 @@
                                                             <ColumnDefinition Width="*" />
                                                             <ColumnDefinition Width="Auto" />
                                                         </Grid.ColumnDefinitions>
-                                                        <Grid Width="40" Height="40" VerticalAlignment="Center">
-                                                            <FontIcon Glyph="&#xE70E;" FontSize="18"
-                                                                      Foreground="{ThemeResource InkSecondaryBrush}" />
-                                                        </Grid>
+                                                        <local:IconView Icon="GripVertical" Size="Sm" VerticalAlignment="Center"
+                                                                        Foreground="{ThemeResource InkTertiaryBrush}" />
                                                         <TextBlock Grid.Column="1" VerticalAlignment="Center" Text="{x:Bind Name}"
                                                                    Style="{StaticResource RowTitleStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
                                                         <ToggleSwitch Grid.Column="2" Style="{StaticResource SwitchStyle}" IsOn="{x:Bind Checked, Mode=TwoWay}"

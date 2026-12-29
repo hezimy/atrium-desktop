@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
 
 namespace Atrium.Settings;
 
@@ -39,6 +40,7 @@ public sealed partial class TrayPinVm : INotifyPropertyChanged
                 keys.RemoveAll(k => string.Equals(k, Key, StringComparison.OrdinalIgnoreCase));
             }
             _owner.TrayPinChanged();
+            _owner.ReorderTrayPins();
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Checked)));
         }
     }
@@ -65,7 +67,61 @@ public sealed partial class MainWindow
     internal void RefreshTrayPinChecks()
     {
         foreach (var vm in _trayPins) vm.Refresh();
+        ReorderTrayPins();
     }
+
+    // Show pinned (checked) icons first in the saved bar order, then the unpinned choices.
+    // ObservableCollection.Move keeps the same TrayPinVm instances so the switches keep
+    // their binding while the list is reordered.
+    internal void ReorderTrayPins()
+    {
+        if (_loadingTrayPins) return;
+        var keys = CurrentSettings.TrayOnBar;
+        var ordered = new List<TrayPinVm>(_trayPins.Count);
+        foreach (string key in keys)
+        {
+            foreach (var vm in _trayPins)
+            {
+                if (vm.Checked && string.Equals(vm.Key, key, StringComparison.OrdinalIgnoreCase))
+                {
+                    ordered.Add(vm);
+                    break;
+                }
+            }
+        }
+        foreach (var vm in _trayPins)
+            if (vm.Checked && !ordered.Contains(vm)) ordered.Add(vm);
+        foreach (var vm in _trayPins)
+            if (!vm.Checked) ordered.Add(vm);
+        for (int i = 0; i < ordered.Count; ++i)
+        {
+            int current = _trayPins.IndexOf(ordered[i]);
+            if (current != i) _trayPins.Move(current, i);
+        }
+    }
+
+    // A completed drag reorders the visible list; persist only the checked keys in that
+    // order, then normalise checked-first so unpinned entries stay below.
+    private void ApplyTrayPinOrder()
+    {
+        if (_loadingTrayPins) return;
+        var keys = new List<string>();
+        foreach (var vm in _trayPins)
+        {
+            if (vm.Checked && !keys.Contains(vm.Key, StringComparer.OrdinalIgnoreCase))
+                keys.Add(vm.Key);
+        }
+        if (keys.SequenceEqual(CurrentSettings.TrayOnBar, StringComparer.OrdinalIgnoreCase))
+        {
+            ReorderTrayPins();
+            return;
+        }
+        CurrentSettings.TrayOnBar = keys;
+        ReorderTrayPins();
+        TrayPinChanged();
+    }
+
+    private void OnTrayPinDragCompleted(ListViewBase sender, DragItemsCompletedEventArgs e) => ApplyTrayPinOrder();
 
     // Ask the core for the live icons when the Tray page opens. Without the core there is no
     // way to enumerate its tray icons, so show the hint instead of an empty list.
@@ -88,5 +144,6 @@ public sealed partial class MainWindow
         TrayPinList.Visibility = Visibility.Visible;
         TrayPinEmpty.Visibility = Visibility.Collapsed;
         _loadingTrayPins = false;
+        ReorderTrayPins();
     }
 }
